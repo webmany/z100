@@ -36,7 +36,7 @@ REAL_PREFS = os.path.join(REAL_HOME, "Library", "Preferences", "virtualt.", "vir
 
 # VirtualT's model numbers (prefs "Model"), pref-name prefixes and folders.
 MODELS = {"m100": (0, "m100", "M100"), "m102": (1, "m102", "M102"),
-          "pc8201": (3, "pc8201", "PC8201")}
+          "pc8201": (3, "pc8201", "PC8201"), "t200": (2, "t200", "T200")}
 
 
 def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None,
@@ -90,6 +90,12 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
     if model != "m100":
         # copy the M100 memory settings (REX mode, file names) to this model
         dst = os.path.join(vt_dir, folder)
+        if model == "t200" and ram is None:
+            # Same quirk on the Tandy 200: without a RAM.bin, REX reads give
+            # FFh. Three 24K banks of zeros, then 00 02, boots to the menu
+            # with REX working.
+            with open(os.path.join(dst, "RAM.bin"), "wb") as f:
+                f.write(bytes(72 * 1024) + b"\x00\x02")
         if model == "pc8201" and ram is None:
             # VirtualT 1.7.1 quirk: REX reads give FFh on a PC-8201 unless
             # RAM.bin's last byte is 1 (as saved with the option ROM in use).
@@ -151,7 +157,9 @@ class Machine:
     lcd_buf: int      # 8x40 text copy of the screen
     key_count: int    # typeahead count; (char, flag) pairs follow it
     rom_port: int     # port whose bit 0 selects the option ROM in 0000-7FFF
-    start_rex: str    # BASIC command that runs the option ROM
+    start_rex: str    # BASIC command that runs the option ROM ("": jump there)
+    rows: int = 8     # screen rows
+    top: int = 0      # Tandy 200: byte holding the hardware-scrolled top row
 
 
 MACHINES = {
@@ -160,6 +168,12 @@ MACHINES = {
     # PC-8201: port A1h bits 0-1 pick the 0000-7FFF bank (0 ROM, 1 option
     # ROM) and bits 2-3 the RAM bank; EXEC 62394 runs F3BAh: out A1h,1 / rst 0.
     "pc8201": Machine(0xFD00, 0xFE68, 0xA1, "EXEC 62394"),
+    # Tandy 200: port D8h bits 0-1 pick the 0000-7FFF bank (0 main ROM,
+    # 2 option ROM) and it reads back. Its BASIC CALL gives ?SN here, so the
+    # runner starts the option ROM itself (start_rex "") with a stub in RAM.
+    # Its LCD scrolls in hardware: row r's text is at
+    # FA30h + 40 * ((FEAEh + r - 1) & 15).
+    "t200": Machine(0xFA30, 0xFD1E, 0xD8, "", rows=16, top=0xFEAE),
 }
 _LCD_EVENT = re.compile(r"\((\d+),\s*(\d+)\),(.*)", re.S)
 
@@ -172,23 +186,26 @@ class VTError(RuntimeError):
 class Screen:
     """8x40 text screen rebuilt from lcdwrite events, plus a raw transcript."""
 
-    rows: list[list[str]] = field(
-        default_factory=lambda: [[" "] * LCD_COLS for _ in range(LCD_ROWS)]
-    )
+    nrows: int = LCD_ROWS
+    rows: list[list[str]] = field(default_factory=list)
     writes: list[tuple[int, int, str]] = field(default_factory=list)
     history: list[str] = field(default_factory=list)  # row texts in the order they appeared
+
+    def __post_init__(self) -> None:
+        if not self.rows:
+            self.rows = [[" "] * LCD_COLS for _ in range(self.nrows)]
 
     def apply(self, row: int, col: int, text: str) -> None:
         self.writes.append((row, col, text))
         r, c = row - 1, col - 1  # events are 1-based
         for ch in text:
-            if 0 <= r < LCD_ROWS and 0 <= c < LCD_COLS:
+            if 0 <= r < self.nrows and 0 <= c < LCD_COLS:
                 self.rows[r][c] = ch
             c += 1
             if c >= LCD_COLS:
                 r, c = r + 1, 0
-        for rr in range(row - 1, min(r + 1, LCD_ROWS)):
-            if 0 <= rr < LCD_ROWS:
+        for rr in range(row - 1, min(r + 1, self.nrows)):
+            if 0 <= rr < self.nrows:
                 line = "".join(self.rows[rr]).rstrip()
                 if line and (not self.history or self.history[-1] != line):
                     self.history.append(line)
@@ -210,7 +227,7 @@ class VirtualT:
         self.proc: subprocess.Popen | None = None
         self._buf = ""
         self.events: list[tuple[str, str]] = []
-        self.screen = Screen()
+        self.screen = Screen(nrows=self.machine.rows)
         self.log: list[str] = []  # every command and raw reply, for debugging
 
     # ---- connection -------------------------------------------------------
@@ -429,12 +446,16 @@ class VirtualT:
         """Switch the 0000-7FFF bank to the option ROM (on) or the main ROM;
         returns the old port value for _restore_rom."""
         port = self.machine.rom_port
+        opt = 1
         if port == 0xE8:  # write-only port; the ROM keeps a copy at FF45
             old = self.read_mem(0xFF45)[0]
+        elif port == 0xD8:  # Tandy 200: reads back; option ROM is bank 2
+            self.cmd("radix 10")
+            old, opt = int(self.cmd("in 0xD8")[0].split()[0]), 2
         else:             # PC-8201: port A0h reads back port A1h
             self.cmd("radix 10")
             old = int(self.cmd("in 0xA0")[0].split()[0]) & 0x0F
-        self.cmd(f"out 0x{port:02X}, {(old | 1) if on else (old & ~3)}")
+        self.cmd(f"out 0x{port:02X}, {(old | 1 if opt == 1 else (old & ~3) | opt) if on else (old & ~3)}")
         return old
 
     def _restore_rom(self, old: int) -> None:
@@ -466,15 +487,20 @@ class VirtualT:
             self._restore_rom(shadow)
 
     def screen_ram(self) -> list[str]:
-        """The 8 screen rows as held in RAM (FE00 on the M100; works without lcd_mon)."""
-        raw = bytes(self.read_mem(self.machine.lcd_buf, LCD_ROWS * LCD_COLS)).decode("latin-1")
-        return [raw[i:i + LCD_COLS].rstrip() for i in range(0, len(raw), LCD_COLS)]
+        """The screen rows as held in RAM (FE00 on the M100; works without lcd_mon)."""
+        n = self.machine.rows
+        raw = bytes(self.read_mem(self.machine.lcd_buf, n * LCD_COLS)).decode("latin-1")
+        rows = [raw[i:i + LCD_COLS].rstrip() for i in range(0, len(raw), LCD_COLS)]
+        if self.machine.top:
+            top = self.read_mem(self.machine.top)[0]
+            rows = [rows[(top + r) % n] for r in range(n)]
+        return rows
 
     def snapshot_screen(self) -> list[str]:
         """Read FE00 and record any new rows in screen.history; returns the rows."""
         rows = self.screen_ram()
         for line in rows:
-            if line and line not in self.screen.history[-LCD_ROWS * 2:]:
+            if line and line not in self.screen.history[-self.machine.rows * 2:]:
                 self.screen.history.append(line)
         self.screen.rows = [list(r.ljust(LCD_COLS)) for r in rows]
         return rows

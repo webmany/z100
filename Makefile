@@ -14,10 +14,11 @@
 #
 # Options for any of these:
 #   MODEL=8201  NEC PC-8201A instead of the Model 100 / Tandy 102
+#   MODEL=200   Tandy 200
 #   STATUS=0    no status line (z100 v0.1's 8-row screen)
 #   REX=49      REX v4.9+ directory layout
 #   DEBUG=1     turn on the debug checks (see "debug" in src/z100.asm)
-# The interpreter is build/z100-[pc8201-]rexNN[-nostatus][-debug].bin.
+# The interpreter is build/z100-[pc8201-|t200-]rexNN[-nostatus][-debug].bin.
 
 PY      ?= python3 -I
 ASM      = $(PY) tools/asm85.py
@@ -25,22 +26,25 @@ PKG      = $(PY) tools/z100pkg.py
 # REX v4.8 and below keep the directory at 4400h (VirtualT's REX image);
 # v4.9+ at 6400h. REX=49 builds for the newer layout.
 REX     ?= 48
-# 100 = TRS-80 Model 100 and Tandy 102 (same ROM entry points); 8201 = NEC PC-8201A
+# 100 = TRS-80 Model 100 and Tandy 102 (same ROM entry points); 8201 = NEC PC-8201A;
+# 200 = Tandy 200
 MODEL   ?= 100
 # Status line on LCD row 8 (1) or not (0).
 STATUS  ?= 1
 # Debug checks off (0) or on (1).
 DEBUG   ?= 0
 IS8201   = $(filter 8201,$(MODEL))
-VARIANT  = $(if $(IS8201),pc8201-)rex$(REX)$(if $(filter 0,$(STATUS)),-nostatus)$(if $(filter 1,$(DEBUG)),-debug)
+IS200    = $(filter 200,$(MODEL))
+VARIANT  = $(if $(IS8201),pc8201-)$(if $(IS200),t200-)rex$(REX)$(if $(filter 0,$(STATUS)),-nostatus)$(if $(filter 1,$(DEBUG)),-debug)
 INTERP   = build/z100-$(VARIANT).bin
 # the test runner must know the machine and whether row 8 is a status line
-RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201) \
+RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201)$(if $(IS200),--model t200) \
            $(if $(filter 0,$(STATUS)),--no-status-line)
 # REX Manager and the BASIC smoke test only run on the Model 100
-TESTS    = tests/far_side.json $(if $(IS8201),,tests/far_side_rexmgr.json harness/tests/smoke.json)
+TESTS    = tests/far_side.json $(if $(IS8201)$(IS200),,tests/far_side_rexmgr.json harness/tests/smoke.json)
 
 all: build/z100-rex48.bin build/z100-rex49.bin \
+     build/z100-t200-rex48.bin build/z100-t200-rex49.bin \
      build/z100-pc8201-rex48.bin build/z100-pc8201-rex49.bin
 
 # build/z100-rex48.bin, build/z100-pc8201-rex49-nostatus.bin, ...
@@ -49,6 +53,7 @@ build/z100-%.bin: src/z100.asm tools/asm85.py
 	$(ASM) $< -D namdir=$(if $(findstring rex49,$*),06400h,04400h) \
 	    -D statusline=$(if $(findstring nostatus,$*),0,1) \
 	    -D pc8201=$(if $(findstring pc8201,$*),1,0) \
+	    -D t200=$(if $(findstring t200,$*),1,0) \
 	    -D debug=$(if $(findstring debug,$*),1,0) \
 	    --bin $@ --lst $(@:.bin=.lst) --start 0 --end 0x7fff
 

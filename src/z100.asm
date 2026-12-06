@@ -155,6 +155,40 @@
 ; through port A1h (read back on A0h)
 ; instead of port E8h.
 pc8201 equ 0
+;t200 equ 1 ("asm85.py -D t200=1")
+; builds for the Tandy 200: another
+; sibling ROM, a 16-row screen, RAM
+; variables lower down, and ROM banks
+; switched through port D8h (bits 0-1:
+; 0 main ROM, 2 option ROM; it reads
+; back, and its other bits pick the
+; RAM bank, so they are kept).
+t200 equ 0
+    if (pc8201 & t200)
+    error pick one of pc8201 and t200
+    endif
+;port that picks the 0000-7FFF bank,
+; the port that reads it back, the
+; bits to keep and the option ROM bank
+    if pc8201
+bankout equ 0a1h
+bankin equ 0a0h
+bankkeep equ 0ch
+optbank equ 01h
+    endif
+    if t200
+bankout equ 0d8h
+bankin equ 0d8h
+bankkeep equ 0fch
+optbank equ 02h
+    endif
+;screen rows (the last one is the
+; function-key label row)
+    if t200
+lcdrows equ 16
+    else
+lcdrows equ 8
+    endif
 
     if pc8201
 ; ******* MAIN ROM FUNCTIONS ******** ;
@@ -173,7 +207,26 @@ romerafnk equ 42c3h ;ERAFNK
 romsetfnk equ 5ddch ;set f.keys from hl
 romzeros equ 04a3h  ;10 zero bytes
 romplot equ 45eah   ;c at col h, row l
-    else
+    endif
+    if t200
+; ******* MAIN ROM FUNCTIONS ******** ;
+lcd    equ 5a05h
+lnkfil equ 02c74h
+srccom equ 02ba6h ;find .CO (sets ext)
+srcdo equ 02bbdh  ;find .DO (sets ext)
+kilcom equ 02aceh
+makhol equ 082a8h ;(8000h-9FFFh ROM)
+romchget equ 12f7h  ;CHGET
+romhome equ 4f49h   ;HOME
+romcls equ 4f50h    ;CLS
+romunlock equ 4f63h ;ESC W allow scroll
+romlocklbl equ 4f54h;ESC T lock label
+romerafnk equ 4fa9h ;ERAFNK
+romclrflk equ 6e1dh ;CLRFLK
+romplot equ 534ch   ;c at col h, row l
+                    ; (needs carry clear)
+    endif
+    if (1 - pc8201 - t200)
 ; ******* MAIN ROM FUNCTIONS ******** ;
 lcd    equ 4b44h
 lnkfil equ 02146h
@@ -255,7 +308,31 @@ lcdbuf equ 0fd00h ;text on the LCD
 fkmode equ 0f3fch ;40h: CHGET returns
                   ; f.keys, not text
 nfkeys equ 10     ;F1-F10 (SHIFT F1-F5)
-    else
+    endif
+    if t200
+inpbuf equ 0ef70h
+inpbufend equ 0f06eh
+altlcd equ 0f7b0h
+altlcdend equ 0fa30h
+frespc equ 0f669h
+strspc equ 0ef63h
+filnam equ 0f746h
+bintab equ 0f663h
+vartab equ 0f665h
+csrrow equ 0ef06h ;cursor row, then col
+timer equ 0f21fh  ;timer
+dirpre equ 0f2aah ;before 1st dir entry
+lcdbuf equ 0fa30h ;text on the LCD
+lblflag equ 0f4dch ;label line shown
+lcdtop equ 0feaeh ;LCD hardware scroll:
+                  ; row r's text is at
+                  ; lcdbuf + 40*((lcdtop
+                  ; + r - 1) and 15)
+fkmode equ 0ef32h ;40h: CHGET returns
+                  ; f.keys, not text
+nfkeys equ 8      ;F1-F8
+    endif
+    if (1 - pc8201 - t200)
 inpbuf equ 0f685h
 inpbufend equ 0f783h
 altlcd equ 0fcc0h
@@ -270,6 +347,7 @@ timer equ 0f92fh  ;timer, 0..125
 dirpre equ 0f9afh ;before 1st dir entry
 lcdbuf equ 0fe00h ;text on the LCD
 romshadow equ 0ff45h ;copy of port E8h
+lblflag equ 0faadh ;label line shown
 fkmode equ 0f650h ;40h: CHGET returns
                   ; f.keys, not text
 nfkeys equ 8      ;F1-F8
@@ -286,9 +364,9 @@ ramfuncssize equ (ramfuncsromcopyend - ramfuncsromcopystart)
 ; status line) and the size of the
 ; deferred-output screen copy
     if statusline
-scrrows equ 7
+scrrows equ (lcdrows-1)
     else
-scrrows equ 8
+scrrows equ lcdrows
     endif
 scrsize equ (scrrows*40)
 ;command history (see getline): bytes
@@ -371,9 +449,9 @@ int2:           ;;stk: ra,shl
     lxi h,ramint2
     xthl    ;; ra,shl,saf,ramint2
     push h  ;; ra,shl,saf,ramint2,intvec
-    if pc8201
-    in 0a0h ;port A1h setting
-    ani 0ch ;keep RAM bank, ROM bank 0
+    if (pc8201 + t200)
+    in bankin ;bank port setting
+    ani bankkeep ;keep RAM bank, ROM 0
     else
     lda romshadow
     ani 0feh
@@ -6073,9 +6151,18 @@ tflush:
     lhld dirslot
     mvi m,0c0h ;directory flag: .DO
     inx h
-    mov m,e ;file start ptr
+    ;start ptr: one byte low. The .CO
+    ; file that makhol moved up still
+    ; has this address in its entry,
+    ; and lnkfil orders files by these
+    ; addresses before it recounts
+    ; them; a tie can go either way
+    ; (the wrong way on the Tandy 200)
+    dcx d
+    mov m,e
     inx h
     mov m,d
+    inx d
     inx h
     push d
     xchg
@@ -6367,8 +6454,15 @@ sdshow:
     ; them the first time after scinit,
     ; to set reverse video); the cursor
     ; doesn't move
+    if t200
+    mvi a,lcdrows
+    call lcdrow
+    xchg ;de -> bottom row's text
     lxi h,stsbuf
-    lxi d,(lcdbuf + 7*40) ;row 8 text
+    else
+    lxi h,stsbuf
+    lxi d,(lcdbuf + (lcdrows-1)*40) ;bottom row
+    endif
     mvi b,1 ;column
 sdslp:
     lda stsdrawn
@@ -6385,7 +6479,7 @@ sdsplt:
     push b
     mov c,a ;char
     mov h,b ;column
-    mvi l,8 ;row
+    mvi l,lcdrows ;row
     mvi a,1 ;reverse video
     call safeplot
     pop b
@@ -6627,11 +6721,7 @@ pnoadv:
     ; row 8 is the status line)
     lda linecount
     inr a
-    if statusline
-    cpi 6
-    else
-    cpi 7
-    endif
+    cpi (scrrows-1)
     jnz pnomor
     if fastscreen
     call vflush ;show the screenful
@@ -6737,9 +6827,22 @@ vstart:
     shld vrow   ;vrow, vcol
     lhld scrq
     xchg
+    if t200
+    mvi a,1 ;row by row (see lcdrow)
+vstrow:
+    push psw
+    call lcdrow
+    lxi b,40
+    call memcopy
+    pop psw
+    inr a
+    cpi (scrrows+1)
+    jc vstrow
+    else
     lxi h,lcdbuf
     lxi b,scrsize
     call memcopy
+    endif
     pop h
     pop d
     pop b
@@ -6863,6 +6966,10 @@ vflush:
     lxi h,lcdbuf;hl -> LCD's text
     mvi c,1     ;row
 vfrow:
+    if t200
+    mov a,c
+    call lcdrow ;hl -> LCD's row c
+    endif
     mvi b,1     ;column
 vfcol:
     ldax d
@@ -6906,6 +7013,37 @@ vfsame:
     pop b
     ret
     endif ;fastscreen
+
+    if t200
+;address of a screen row's text: the
+; Tandy 200 scrolls its LCD in hardware,
+; so lcdbuf holds the rows in a ring
+; starting at row lcdtop
+;inpar: a = row (1-16)
+;outpar: hl -> its column 1 in lcdbuf
+;PRESERVES b, c, d, e
+lcdrow:
+    push d
+    mov e,a
+    lda lcdtop
+    add e
+    dcr a
+    ani 0fh
+    mov l,a
+    mvi h,0
+    dad h
+    dad h
+    dad h ;*8
+    mov d,h
+    mov e,l
+    dad h
+    dad h ;*32
+    dad d ;*40
+    lxi d,lcdbuf
+    dad d
+    pop d
+    ret
+    endif
 
 ;backspaces over given number of chars
 ; on screen
@@ -8389,8 +8527,8 @@ stpram:
 rmicd:
 rramint:
 ;;ramint: ;interrupts are disabled
-    if pc8201
-    out 0a1h ;switch to STDROM
+    if (pc8201 + t200)
+    out bankout ;switch to STDROM
     else
     out 0e8h ;switch to STDROM
     endif
@@ -8398,11 +8536,11 @@ rramint:
 rramint2:
 ;;ramint2: ;STDROM int vec returns here
     di
-    if pc8201
-    in 0a0h
-    ani 0ch
-    ori 01h
-    out 0a1h ;switch to OPTROM
+    if (pc8201 + t200)
+    in bankin
+    ani bankkeep
+    ori optbank
+    out bankout ;switch to OPTROM
     else
     lda 0ff45h
     ori 01h
@@ -8434,10 +8572,10 @@ ramfuncsromcopystart:
 ;selects MAIN ROM
 xxxmanrom:
     di
-    if pc8201
-    in 0a0h ;port A1h setting
-    ani 0ch ;keep RAM bank, ROM bank 0
-    out 0a1h
+    if (pc8201 + t200)
+    in bankin ;bank port setting
+    ani bankkeep ;keep RAM bank, ROM 0
+    out bankout
     else
     lda 0ff45h
     ani 0feh
@@ -8450,11 +8588,11 @@ xxxmanrom:
 ;selects OPT ROM
 xxxoptrom:
     di
-    if pc8201
-    in 0a0h ;port A1h setting
-    ani 0ch ;keep RAM bank,
-    ori 01h ; ROM bank 1 (option ROM)
-    out 0a1h
+    if (pc8201 + t200)
+    in bankin ;bank port setting
+    ani bankkeep ;keep RAM bank,
+    ori optbank ; option ROM bank
+    out bankout
     else
     lda 0ff45h
     ori 001h
@@ -8533,7 +8671,7 @@ xxxscinit:
     ;(no label line flag to clear)
     else
     mvi a,0
-    sta 0faadh ;label line disabled
+    sta lblflag ;label line disabled
     endif
     call romhome;HOME   cursor top left
     call romcls;CLS    clear screen
@@ -8651,6 +8789,9 @@ xxxsafeplot:
     call manrom
     pop psw ;a = 0 normal, 1 reverse
     push psw
+    if t200
+    ora a ;carry clear: draw it
+    endif
     call romplot
     call optrom
     pop psw

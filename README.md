@@ -1,7 +1,7 @@
-# z100 — Z-machine interpreter for the TRS-80 Model 100 and NEC PC-8201A
+# z100 — Z-machine interpreter for the TRS-80 Model 100, Tandy 200 and NEC PC-8201A
 
-Plays version 3 Z-code games (Zork and friends) on a Model 100, with the
-game stored in a REX flash cartridge. Built on **z100 v0.1** by Clinton
+Plays version 3 Z-code games (Zork and friends) on a Model 100, Tandy 102,
+Tandy 200 or NEC PC-8201A, with the game stored in a REX flash cartridge. Built on **z100 v0.1** by Clinton
 Reddekop (2015, GPL v3); the original is kept unmodified in
 `reference/z100v0.1-portable/`.
 
@@ -46,8 +46,8 @@ files open with Python.)
    later, or too big) is explained in red, and Package stays off.
 2. **Game name** is filled in from the file name: up to 5 capitals or
    digits. Change it if you like; it's what you'll see in REX Manager.
-3. **Interpreter**: pick the machine (Model 100 / Tandy 102 or NEC
-   PC-8201A), your REX version (v4.8 and older, which includes VirtualT,
+3. **Interpreter**: pick the machine (Model 100 / Tandy 102, Tandy 200 or
+   NEC PC-8201A), your REX version (v4.8 and older, which includes VirtualT,
    or v4.9+), and whether you want the status line. The window assembles
    the matching interpreter from `src/z100.asm` itself. If you copied the
    tool somewhere without the source, use **Or use file** to choose an
@@ -90,6 +90,7 @@ make GAME=~/Downloads/ZORK1.DAT NAME=ZORK1 game
 This writes `build/rex/ZORK10.bx`, `ZORK11.bx`, … One block holds about 20K
 of story, and each further block about 31.5K. Zork I (85K) needs 3 blocks and
 Hitchhiker's (111K) 4; the limit is 5. Add `MODEL=8201` for the PC-8201A,
+`MODEL=200` for the Tandy 200,
 `REX=49` for REX v4.9 and later (the directory moved from 4400h to 6400h),
 or `STATUS=0` for no status line. Without `make`, the same thing is
 
@@ -161,6 +162,46 @@ The emulated PC-8201 passes the self-test (all 5 REX blocks), the Zork I and
 Hitchhiker's openings, and save/restore. It hasn't been tried on a real
 PC-8201A, and REX Manager for the NEC isn't emulated, so tests start the game
 directly. `make MODEL=8201 test` runs the PC-8201 tests.
+
+## Tandy 200
+
+`MODEL=200` builds for the Tandy 200. Its ROM is another sibling of the
+Model 100's, so again z100 is the same program with different addresses:
+ROM routines (`LCD` 5A05h, `CHGET` 12F7h, `MAKHOL` 82A8h in the 8K ROM at
+8000h, …), RAM variables (cursor EF06h, file directory F2AAh, BASIC
+pointers F663h–F669h, …) and bank switching through port D8h, which reads
+back: bits 0–1 pick the ROM bank (2 = option ROM) and z100 keeps the other
+bits, which pick the RAM bank. The addresses are in the `if t200` blocks at
+the top of `src/z100.asm`.
+
+```bash
+make MODEL=200 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-t200-rex48.bin
+```
+
+The screen is 16 rows: text scrolls in rows 1–15, the status line is row
+16, and `[more]` comes after 14 lines. The Tandy 200 scrolls its LCD in
+hardware, so its copy of the screen text (FA30h) is a ring of rows that
+starts at the row in FEAEh; z100 reads it that way. z100 runs in whichever
+RAM bank is active, and that bank needs the free RAM given above.
+
+The emulated Tandy 200 passes the self-test, plays the Zork I and
+Hitchhiker's openings (with `[more]`), and save/restore, F1, ↑, SCRIPT and
+QUIT work. It hasn't been tried on a real Tandy 200, and two things are
+unknown there:
+
+- **Starting it.** On the Model 100, REX puts `CALL 63012` in RAM to start
+  the option ROM. On the Tandy 200, start it however your REX starts
+  option ROM images. (In VirtualT's Tandy 200, BASIC's `CALL` gave `?SN
+  Error` with an argument, so the tests start z100 with a few bytes poked
+  into free RAM: `in D8h / ani FCh / ori 2 / out D8h / jmp 0`.)
+- **REX's directory.** z100 finds a game's blocks in REX's directory at
+  4400h (v4.8 and older) or 6400h (v4.9+) of REX's own sector. The tests
+  use the Model 100 REX image; if REX's Tandy 200 software keeps its
+  directory somewhere else, z100 won't find the game's blocks.
+
+`make MODEL=200 test` runs the Tandy 200 self-test. VirtualT needs a saved
+`RAM.bin` for REX to work on the Tandy 200, so the sandbox writes one
+(72K of zeros, then `00 02`).
 
 ## Screen
 
@@ -235,7 +276,7 @@ While you type a command:
 | F8 | types `restore` |
 
 Function keys only type the word: add to it if you like (F4 then `lamp`), and
-press ENTER to send it. On the PC-8201A, F1–F5 are the keys themselves and
+press ENTER to send it. The Tandy 200 has F1–F8 keys. On the PC-8201A, F1–F5 are the keys themselves and
 F6–F8 are SHIFT+F1–F3. SHIFT+F4 and SHIFT+F5 (F9, F10) do nothing. The
 function-key labels aren't shown, since the status line uses that row.
 
@@ -295,7 +336,7 @@ commands with a lot of output. Games that use the Z-machine's
 ## Building
 
 ```bash
-make                                  # Model 100 and PC-8201, both REX layouts
+make                                  # Model 100, Tandy 200 and PC-8201, both REX layouts
 make GAME=zork1.z3 NAME=ZORK1 game    # -> build/rex/ZORK10.bx ...
 ```
 
@@ -317,7 +358,7 @@ py tools\z100pkg.py ZORK1.DAT --interp build\z100-rex48.bin --name ZORK1 -o buil
 ```
 
 The `-D` options match the `make` options: `namdir=06400h` for `REX=49`,
-`pc8201=1` for `MODEL=8201`, `statusline=0` for `STATUS=0`, `debug=1` for
+`pc8201=1` for `MODEL=8201`, `t200=1` for `MODEL=200`, `statusline=0` for `STATUS=0`, `debug=1` for
 `DEBUG=1`. Create the
 `build` folder first if it doesn't exist (the packager makes `build\rex`
 itself). To package games only, you need just `z100pkg.py` and an
@@ -375,8 +416,12 @@ Things learned the hard way about VirtualT 1.7.1 on macOS:
 - Port 7000 belongs to macOS AirPlay; the harness uses 7310.
 - The prefs file remembers the model and speed VirtualT last ran with, so the
   sandbox sets `Model` and `fullspeed` itself.
-- REX works on an emulated Model 100 and PC-8201 (option ROM switched in via
-  port A1h there), but not on the Tandy 102.
+- REX works on an emulated Model 100, Tandy 200 and PC-8201 (option ROM
+  switched in via port D8h and A1h there), but not on the Tandy 102.
+- On the Tandy 200, VirtualT's `out` command switches the bank port without
+  remapping memory (the CPU then reads FFh), so the harness starts z100
+  with a real OUT instruction from a stub in RAM. The screen text in RAM
+  is a ring (see [Tandy 200](#tandy-200)), and the harness unrolls it.
 - On the PC-8201, REX reads give FFh unless VirtualT started from a RAM.bin
   whose last byte is 1. The sandbox writes one (96K of zeros, then `00 01`),
   and the launcher then restarts the machine in the main ROM.
@@ -403,6 +448,7 @@ Changes made in 2026, all in this repository:
 
 - status line on LCD row 8 and the `show_status` opcode (`STATUS=0` to leave out)
 - NEC PC-8201A port (`MODEL=8201`)
+- Tandy 200 port (`MODEL=200`)
 - buffered screen output that redraws only changed cells (`-D fastscreen=0` to leave out)
 - command history on ↑/↓ and word shortcuts on F1–F8 (`-D cmdkeys=0` to leave out)
 - transcripts (SCRIPT) to a text file in RAM (`-D transcript=0` to leave out)

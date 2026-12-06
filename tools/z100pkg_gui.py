@@ -73,10 +73,14 @@ def default_name(path: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", stem.upper())[:5]
 
 
-def assemble_interp(pc8201: bool, rex49: bool, status: bool) -> bytes:
+MACHINES = {"m100": "Model 100/102", "t200": "Tandy 200", "pc8201": "PC-8201A"}
+
+
+def assemble_interp(machine: str, rex49: bool, status: bool) -> bytes:
     import asm85
     defines = {"namdir": 0x6400 if rex49 else 0x4400,
-               "pc8201": int(pc8201), "statusline": int(status)}
+               "pc8201": int(machine == "pc8201"), "t200": int(machine == "t200"),
+               "statusline": int(status)}
     with open(SOURCE, encoding="latin-1") as f:
         mem, _syms, _lst = asm85.assemble(f.read(), defines)
     return bytes(mem.get(a, 0) for a in range(0x8000))
@@ -129,7 +133,8 @@ class App:
         ttk.Label(opts, text="Machine").grid(row=0, column=0, sticky="w")
         row = ttk.Frame(opts)
         row.grid(row=0, column=1, sticky="w", padx=6)
-        for text, val in (("TRS-80 Model 100 / Tandy 102", "m100"), ("NEC PC-8201A", "pc8201")):
+        for text, val in (("TRS-80 Model 100 / Tandy 102", "m100"), ("Tandy 200", "t200"),
+                          ("NEC PC-8201A", "pc8201")):
             w = ttk.Radiobutton(row, text=text, value=val, variable=self.machine)
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
@@ -274,9 +279,9 @@ class App:
             else:
                 self.root.config(cursor="watch")
                 self.root.update_idletasks()
-                pc8201, rex49 = self.machine.get() == "pc8201", self.rex.get() == "49"
-                interp = assemble_interp(pc8201, rex49, self.status.get())
-                what = "{}, REX {}, {}".format("PC-8201A" if pc8201 else "Model 100/102",
+                machine, rex49 = self.machine.get(), self.rex.get() == "49"
+                interp = assemble_interp(machine, rex49, self.status.get())
+                what = "{}, REX {}, {}".format(MACHINES[machine],
                                                "v4.9+" if rex49 else "v4.8", "status line" if
                                                self.status.get() else "no status line")
             blocks = z100pkg.package(self.story, interp, name)

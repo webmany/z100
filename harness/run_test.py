@@ -54,7 +54,7 @@ they crash the app.
 
 Usage:
     run_test.py TEST.json [...] [--port 7310] [--no-launch] [--keep] [--log FILE]
-                [--no-status-line] [--model m100|m102|pc8201]
+                [--no-status-line] [--model m100|m102|pc8201|t200]
 """
 
 from __future__ import annotations
@@ -146,8 +146,8 @@ class Runner:
             raise VTError(f"no {prompt!r} prompt within {secs}s; screen={self.vt.screen_ram()}")
 
     def basic(self) -> None:
-        if self.vt.model == "pc8201":
-            # The NEC menu has no Select: prompt; BASIC is highlighted first.
+        if self.vt.model in ("pc8201", "t200"):
+            # These menus have no Select: prompt; BASIC is highlighted first.
             self.until("TELCOM", 20, "menu")
             self.vt.pump(1.5)
             self.vt.type_text("\n")
@@ -167,10 +167,23 @@ class Runner:
             vt.rex_select(fl.sector_of(target))
             vt.cmd("run")
             self.basic()
-            vt.type_text(vt.machine.start_rex + "\n")
+            if vt.machine.start_rex:
+                vt.type_text(vt.machine.start_rex + "\n")
+            else:
+                # A real OUT has to switch the bank (VirtualT's "out" command
+                # leaves the CPU fetching FFh there), so put a stub in free
+                # RAM and run it: in D8h / ani FCh / ori 2 / out D8h / jmp 0.
+                vt.pump(0.5)
+                vt.cmd("halt")
+                vt.cmd("radix 10")
+                free = int(vt.cmd("rm 63081")[0].split()[0]) | int(vt.cmd("rm 63082")[0].split()[0]) << 8
+                stub = free + 64  # frespc (F669h) + 64: unused free space
+                vt.write_mem(stub, [0xDB, 0xD8, 0xE6, 0xFC, 0xF6, 0x02, 0xD3, 0xD8, 0xC3, 0, 0])
+                vt.cmd(f"wr pc={stub}")
+                vt.cmd("run")
             return
-        if vt.model == "pc8201":
-            raise VTError("REX Manager isn't emulated for the PC-8201; use \"via\": \"direct\"")
+        if vt.model in ("pc8201", "t200"):
+            raise VTError(f"REX Manager isn't emulated for the {vt.model}; use \"via\": \"direct\"")
         # REX Manager: it is the option ROM in sector 0.
         vt.rex_select(0)
         vt.cmd("run")
@@ -335,9 +348,9 @@ def main() -> int:
                     help="start a sandboxed VirtualT per test (default) or attach to a running one")
     ap.add_argument("--keep", action="store_true", help="leave each launched VirtualT running")
     ap.add_argument("--log", help="append the raw socket log here")
-    ap.add_argument("--model", choices=["m100", "m102", "pc8201"], default="m100",
+    ap.add_argument("--model", choices=["m100", "m102", "pc8201", "t200"], default="m100",
                     help="machine VirtualT emulates (default m100; m102 = Tandy 102, "
-                         "pc8201 = NEC PC-8201A)")
+                         "pc8201 = NEC PC-8201A, t200 = Tandy 200)")
     ap.add_argument("--status-line", action=argparse.BooleanOptionalAction, default=True,
                     help="--no-status-line: z100 was built with STATUS=0 (8 text rows)")
     args = ap.parse_args()
