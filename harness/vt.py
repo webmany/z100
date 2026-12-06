@@ -132,6 +132,17 @@ M100_KEY_COUNT = 0xFFAA  # number of keys waiting in the typeahead buffer
 M100_KEY_BUF = 0xFFAB    # typeahead buffer: 2 bytes per key (char, flag)
 # Enter has to be (13, 1); plain characters are (char, 0).
 M100_ENTER = (13, 1)
+# Special keys for type_text. In the typeahead buffer a flag byte of FFh marks
+# a function key (code 0 = F1); the arrow keys are plain control codes.
+FKEY_BASE = 0xE000  # private-use characters stand for F1..F10
+
+
+def fkey(n: int) -> str:
+    """The character type_text turns into function key Fn (1-10)."""
+    return chr(FKEY_BASE + n - 1)
+
+
+UP, DOWN, LEFT, RIGHT = "\x1e", "\x1f", "\x1d", "\x1c"
 
 
 @dataclass(frozen=True)
@@ -384,14 +395,17 @@ class VirtualT:
 
     def type_text(self, text: str, chunk: int = 8, settle: float = 0.15,
                   timeout: float = 30.0) -> None:
-        """Type text by filling the ROM's typeahead buffer; "\n" presses Enter.
+        """Type text by filling the ROM's typeahead buffer; "\n" presses Enter,
+        fkey(n) presses function key Fn, and UP/DOWN/LEFT/RIGHT the arrows.
 
         Use this instead of keys() on macOS: VirtualT's "key" command aborts
         the app there (it pumps FLTK/AppKit events from the socket thread).
         The CPU is halted while the buffer is written, and each chunk is sent
         only after the ROM has drained the previous one.
         """
-        entries = [M100_ENTER if ch == "\n" else (ord(ch) & 0xFF, 0) for ch in text]
+        entries = [M100_ENTER if ch == "\n"
+                   else (ord(ch) - FKEY_BASE, 0xFF) if FKEY_BASE <= ord(ch) < FKEY_BASE + 10
+                   else (ord(ch) & 0xFF, 0) for ch in text]
         for i in range(0, len(entries), chunk):
             deadline = time.monotonic() + timeout
             while self.read_mem(self.machine.key_count)[0]:

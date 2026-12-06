@@ -43,10 +43,12 @@
 ;
 ; * clean up!
 ; * support character codes > 126 i.e.
-;   cursor u/d/l/r
-;   function keys f1 to f12
 ;   keypad 0 to 9
 ;   "extra characters"
+;   (cursor up/down and function keys
+;   are handled while typing: see
+;   getline. Version 3 games can't
+;   receive them as codes.)
 ; * review references, make sure this
 ;   program conforms to the standard
 ;   as best it can
@@ -209,6 +211,13 @@ statusline equ 1
 fastscreen equ 1
 ;both draw through the ROM plot routine
 useplot equ (fastscreen + statusline)
+;Command keys while typing a command
+; (see getline): up/down arrows step
+; through earlier commands, function
+; keys type common words (fktab).
+; Build with "-D cmdkeys=0" for v0.1's
+; input.
+cmdkeys equ 1
 
 ; ******* SYSTEM RAM LOCATIONS ****** ;
     if pc8201
@@ -225,6 +234,9 @@ csrrow equ 0f3e5h ;cursor row, then col
 timer equ 0f83eh  ;changes each tick
 dirpre equ 0f886h ;before 1st dir entry
 lcdbuf equ 0fd00h ;text on the LCD
+fkmode equ 0f3fch ;40h: CHGET returns
+                  ; f.keys, not text
+nfkeys equ 10     ;F1-F10 (SHIFT F1-F5)
     else
 inpbuf equ 0f685h
 inpbufend equ 0f783h
@@ -240,6 +252,9 @@ timer equ 0f92fh  ;timer, 0..125
 dirpre equ 0f9afh ;before 1st dir entry
 lcdbuf equ 0fe00h ;text on the LCD
 romshadow equ 0ff45h ;copy of port E8h
+fkmode equ 0f650h ;40h: CHGET returns
+                  ; f.keys, not text
+nfkeys equ 8      ;F1-F8
     endif
 
 ; *********** CONSTANTS ************* ;
@@ -258,6 +273,10 @@ scrrows equ 7
 scrrows equ 8
     endif
 scrsize equ (scrrows*40)
+;command history (see getline): bytes
+; of zero-terminated commands, oldest
+; first; offsets into it are 1 byte
+histsize equ 200
 
 
 ; **** START OF ROM (ALL BLOCKS) **** ;
@@ -494,6 +513,12 @@ restart:
     lxi h,scrsize
     call sub16
     shld scrq ;deferred-output screen
+    xchg
+    endif
+    if cmdkeys
+    lxi h,histsize
+    call sub16
+    shld histq ;command history
     xchg
     endif
     lxi h,zstksize
@@ -5317,6 +5342,370 @@ rgfnline:
     pop b
     ret
 
+    if cmdkeys
+;gets text from keyboard, echoing to
+; display. While typing: up/down arrows
+; step through earlier commands (the
+; current one is replaced), F1-F8 type
+; a common word (fktab), BKSP/DEL/left
+; arrow erase the last char. Only
+; ascii 32 to 126 is written to the
+; text buf, in lowercase.
+;inpar: hl is z-mem address of text buf
+;        format as given for sread op
+;outpar: (modified text buf)
+;PRESERVES hl
+getline:
+    push b
+    push d
+    push h  ;points to text buf
+    call zgtblw ;1st byte has size
+    inx h   ;start writing text here
+    ana a
+    jz rgtline
+    dcr a
+    mov b,a ;b = max # chars to write
+    mvi c,0 ; wrote this many so far
+    lda hlen ;not recalling a command
+    sta hpos
+gtllp:
+    call keyget ;get key from keyboard
+    jc gtfkey ; function key
+    cpi 0dh
+    jz gtnewl ; newline
+    cpi 1dh
+    jz gtbsp ; backspace (left arrow)
+    cpi 08h
+    jz gtbsp ; backspace
+    cpi 7fh
+    jz gtbsp ; backspace (DEL)
+    cpi 1eh
+    jz gtup ; up arrow
+    cpi 1fh
+    jz gtdown ; down arrow
+    call gtput
+    jmp gtllp
+gtbsp:
+    call gtbs
+    jmp gtllp
+gtfkey:
+    ;a is 100h - nfkeys + key number
+    sui (100h - nfkeys)
+    jc gtllp
+    cpi ((fktabend - fktab) / 10)
+    jnc gtllp ; no word for this key
+    mov e,a
+    add a
+    add a
+    add e
+    add a ; a = key number * 10
+    push h
+    lxi h,fktab
+    mov e,a
+    mvi d,0
+    dad d
+    xchg ;de -> word
+    pop h
+gtfklp:
+    ldax d
+    ora a
+    jz gtllp
+    call gtput
+    inx d
+    jmp gtfklp
+gtup:
+    ;step back to the previous command
+    lda hpos
+    ora a
+    jz gtllp ; at the oldest
+    mov e,a
+    dcr e ; at end of previous command
+gtuplp:
+    mov a,e
+    ora a
+    jz gtupset ; it's the oldest
+    dcr e
+    call hbyte
+    ora a
+    jnz gtuplp
+    inr e ; starts after this 0
+gtupset:
+    mov a,e
+    sta hpos
+    call gtrecall
+    jmp gtllp
+gtdown:
+    ;step forward to the next command,
+    ; or to an empty line after the
+    ; newest
+    lda hlen
+    mov d,a
+    lda hpos
+    cmp d
+    jz gtllp ; not recalling
+    mov e,a
+gtdnlp:
+    call hbyte
+    inr e
+    ora a
+    jnz gtdnlp
+    mov a,e
+    sta hpos
+    call gtrecall
+    jmp gtllp
+gtnewl:
+    call histadd
+    ; echo to screen
+    if fastscreen
+    ;deferred: merges with the scroll
+    ; for the game's reply
+    call vstart
+    call vcrlf
+    else
+    mvi a,0dh ; carriage return
+    call safelcd
+    mvi a,0ah ; newline
+    call safelcd
+    endif
+rgtline:
+    mvi a,0 ; 0 terminates line
+    call zptblw
+    pop h
+    pop d
+    pop b
+    ret
+
+;types char a into the command line
+; if it's ascii 32 to 126 and there is
+; room: echoes it, stores it lowercase
+;inout: hl = z-mem adx to write,
+;  b = max # chars, c = # chars so far
+;DESTROYS a
+gtput:
+    push psw
+    mov a,b
+    cmp c
+    jz gtpful ; buffer full
+    pop psw
+    cpi 32
+    rc   ; < 32 not a legal char
+    cpi 127
+    rnc  ; > 126 not a legal char
+    ;echo to screen
+    call safelcd
+    ;convert to lowercase
+    cpi 'A'
+    jc gtpwr
+    cpi ('Z'+1)
+    jnc gtpwr
+    adi ('a'-'A')
+gtpwr:
+    ;write to text buf
+    call zptblw
+    inx h
+    inr c
+    ret
+gtpful:
+    pop psw
+    ret
+
+;erases the last char typed, if any
+;inout: hl, c as for gtput
+;DESTROYS a
+gtbs:
+    ;can't go back if haven't typed
+    ; anything yet
+    mov a,c
+    ana a
+    rz
+    mvi a,08h ; back one position
+    call safelcd
+    mvi a,' '
+    call safelcd
+    mvi a,08h ; back one position
+    call safelcd
+    dcx h
+    dcr c
+    ret
+
+;replaces the command line with the
+; history entry at hpos (empty line if
+; hpos = hlen)
+;inout: hl, b, c as for gtput
+;DESTROYS a, e
+gtrecall:
+    mov a,c
+    ora a
+    jz gtrc2
+    call gtbs
+    jmp gtrecall
+gtrc2:
+    lda hpos
+    mov e,a
+gtrclp:
+    lda hlen
+    cmp e
+    rz
+    call hbyte
+    ora a
+    rz
+    call gtput
+    inr e
+    jmp gtrclp
+
+;a = history byte at offset e
+;PRESERVES all but a
+hbyte:
+    push d
+    push h
+    lhld histq
+    mvi d,0
+    dad d
+    mov a,m
+    pop h
+    pop d
+    ret
+
+;adds the c chars just typed (ending
+; at z-mem adx hl-1) to the history,
+; dropping the oldest commands to make
+; room; skips empty lines and a repeat
+; of the newest command
+;PRESERVES b, c, h, l
+histadd:
+    mov a,c
+    ora a
+    rz   ; empty line
+    cpi histsize
+    rnc  ; too long to keep
+    push b
+    push d
+    push h
+    mov a,l
+    sub c
+    mov l,a
+    mov a,h
+    sbi 0
+    mov h,a ; hl = z-mem adx of line
+    ;same as the newest? find its start
+    lda hlen
+    ora a
+    jz hamake
+    mov e,a
+    dcr e
+hanlp:
+    mov a,e
+    ora a
+    jz hacmp
+    dcr e
+    call hbyte
+    ora a
+    jnz hanlp
+    inr e
+hacmp:
+    ;e = start of newest; compare c
+    ; chars and its terminator
+    push h
+    mov d,c
+hacplp:
+    call hbyte
+    mov b,a
+    call zgtblw
+    cmp b
+    jnz hadiff
+    inx h
+    inr e
+    dcr d
+    jnz hacplp
+    call hbyte
+    ora a ; newest ends here too?
+hadiff:
+    pop h
+    jz hadone ; repeat: don't add
+hamake:
+    ;room for c chars + terminator?
+    lda hlen
+    mov e,a
+    mvi a,histsize
+    sub e ; a = free bytes
+    cmp c
+    jz hadrop
+    jnc hacopy
+hadrop:
+    call hdrop
+    jmp hamake
+hacopy:
+    ;copy c chars from z-mem to the end
+    push h
+    lhld histq
+    mvi d,0 ;e = hlen
+    dad d
+    xchg ;de -> end of history
+    pop h
+hacylp:
+    call zgtblw
+    stax d
+    inx h
+    inx d
+    dcr c
+    jnz hacylp
+    xra a
+    stax d ; terminator
+    ;hlen = de + 1 - histq
+    inx d
+    lhld histq
+    mov a,e
+    sub l
+    sta hlen
+hadone:
+    pop h
+    pop d
+    pop b
+    ret
+
+;drops the oldest history command
+;DESTROYS a, d, e
+hdrop:
+    push b
+    push h
+    mvi e,0
+hdlp:
+    call hbyte
+    inr e
+    ora a
+    jnz hdlp
+    ;e = length of oldest + terminator
+    lda hlen
+    sub e
+    sta hlen ; bytes left
+    jz hddone
+    mov c,a
+    mvi b,0
+    lhld histq
+    mvi d,0
+    dad d ; hl -> 2nd command
+    xchg
+    lhld histq
+    xchg ; de -> start
+    call memcopy
+hddone:
+    pop h
+    pop b
+    ret
+
+;words typed by F1-F8, 10 bytes each
+fktab:
+    db 'look',0,0,0,0,0,0
+    db 'inventory',0
+    db 'examine ',0,0
+    db 'take ',0,0,0,0,0
+    db 'drop ',0,0,0,0,0
+    db 'open ',0,0,0,0,0
+    db 'save',0,0,0,0,0,0
+    db 'restore',0,0,0
+fktabend:
+
+    else
 ;gets text from keyboard, echoing to
 ; display
 ;NOTE currently doesn't support input
@@ -5409,6 +5798,7 @@ rgtline:
     pop d
     pop b
     ret
+    endif
 
 
 ;cleanup after screen output
@@ -7809,6 +8199,36 @@ xxxcgetlp:
     pop b
     ret
 
+    if cmdkeys
+;gets a key like safechget, but
+; function keys come back too: carry
+; set, a = 100h - nfkeys + key number
+; (0 for F1); other keys carry clear
+;on exit, OPT ROM is selected
+xxxkeyget:
+    push b
+    push d
+    push h
+    lda fkmode
+    push psw ;old mode
+    mvi a,40h ;f.keys as codes
+    sta fkmode
+    call manrom
+    call romchget ;CHGET
+    mov b,a
+    pop d ;d = old mode
+    mov a,d
+    sta fkmode ;flags kept
+    push psw ;carry from CHGET
+    call optrom
+    pop psw
+    mov a,b
+    pop h
+    pop d
+    pop b
+    ret
+    endif
+
     if useplot
 ;plots one character cell through the
 ; ROM (used by vflush and sdshow)
@@ -8186,9 +8606,16 @@ bnf equ (bfnd + 3)
     if useplot
 safeplot equ (bnf + 3)
     dw (xxxsafeplot - ramfuncsromcopystart)
-jtabend equ (safeplot + 3)
+jtab2 equ (safeplot + 3)
     else
-jtabend equ (bnf + 3)
+jtab2 equ (bnf + 3)
+    endif
+    if cmdkeys
+keyget equ jtab2
+    dw (xxxkeyget - ramfuncsromcopystart)
+jtabend equ (keyget + 3)
+    else
+jtabend equ jtab2
     endif
 ; end address of jump table in rom:
 offsettableend:
@@ -8250,8 +8677,7 @@ inpbufusedend equ (stsdrawn + 1)
     else
 inpbufusedend equ vend
     endif
-; !!! TODO verify
-;   inpbufusedend <= inpbufend
+; (checked at the end of this file)
 
 ; ************** ALTLCD ************* ;
 ; (See http://bitchin100.com/wiki/index.php?title=Model_100_System_Map_Part_7_(F5F4-FFEC)) ;
@@ -8279,9 +8705,15 @@ ramfuncs equ (zstk + 2)
 ; (re)start
     if fastscreen
 scrq equ (ramfuncs + 2) ;screen copy
-zeroinitmem equ (scrq + 2)
+zinit1 equ (scrq + 2)
     else
-zeroinitmem equ (ramfuncs + 2)
+zinit1 equ (ramfuncs + 2)
+    endif
+    if cmdkeys
+histq equ zinit1 ;command history
+zeroinitmem equ (histq + 2)
+    else
+zeroinitmem equ zinit1
     endif
 ; **** z-machine variables **** ;
 zsp equ zeroinitmem ;stack pointer
@@ -8333,14 +8765,22 @@ op4 equ (op3 + 2)
 rexblock equ (op4 + 2)
 currex equ (rexblock + 5)
 myname equ (currex + 1)
+    if cmdkeys
+hlen equ (myname + 5) ;history bytes
+hpos equ (hlen + 1) ;recalled command
+zinit2 equ (hpos + 1)
+    else
+zinit2 equ (myname + 5)
+    endif
 ;END of memory to be zeroed on
 ; (re)start
-zeroinitmemend equ (myname + 5)
+zeroinitmemend equ zinit2
 ; end address of the portion of altlcd
 ;  that we've used:
+; (kept as in v0.1; the variables here
+;  really end at zeroinitmemend, which
+;  is checked at the end of this file)
 altlcdusedend equ (restorezsp + 2)
-; !!! TODO verify
-;   altlcdusedend <= altlcdend
 
 
     dw inpbufusedend
@@ -8349,6 +8789,17 @@ altlcdusedend equ (restorezsp + 2)
     dw altlcdend
 
 ; ***** END OF INTERPRETER CODE ***** ;
+
+;the variables must fit in the ROM's
+; spare buffers: stop the build if not
+; (bit 15 is set when the end address
+; is past the buffer's end)
+    if (((inpbufend - inpbufusedend) >> 15) & 1)
+    error variables overflow inpbuf
+    endif
+    if (((altlcdend - zeroinitmemend) >> 15) & 1)
+    error variables overflow altlcd
+    endif
 
 ; ***** GAME IMAGE STARTS HERE: ***** ;
 roimg equ 12032

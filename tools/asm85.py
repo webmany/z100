@@ -64,7 +64,7 @@ OPS = {
 }
 SIZE = {"none": 1, "mov": 1, "r8dst": 1, "r8src": 1, "rp": 1, "rp_push": 1, "rpbd": 1, "rst": 1,
         "imm8": 2, "r8imm": 2, "imm16": 3, "rpimm": 3}
-DIRECTIVES = {"org", "db", "dw", "ds", "if", "else", "endif"}
+DIRECTIVES = {"org", "db", "dw", "ds", "if", "else", "endif", "error"}
 IGNORED = {".aseg", ".list", ".nolist", ".cseg", ".dseg", "end", "title", "page", "name"}
 
 
@@ -271,7 +271,7 @@ def parse_line(line: str):
         rest = text[m.end():]
         # "name equ x" / "name: op"
         if label.lower() in OPS or label.lower() in IGNORED or label.lower() in DIRECTIVES:
-            if not text[m.end():m.end() + 1] == ":":
+            if not m.group(0).endswith(":"):  # "error:" is a label
                 label, rest = None, text
     else:
         rest = text
@@ -319,6 +319,11 @@ def assemble(src: str, defines: dict[str, int] | None = None):
                 if op in ("if", "else", "endif") or not active:
                     if final:
                         listing.append(f"                {line}" if active or op else f"              - {line}")
+                    continue
+                if op == "error":
+                    # "error MESSAGE" in an active branch stops the build
+                    if final:
+                        raise AsmError(f"error: {args}")
                     continue
                 emitted: list[int] = []
                 if op == "equ" or op == "=" or op == "set":

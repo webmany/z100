@@ -181,19 +181,54 @@ changed. That spares the ROM from scrolling (redrawing all 320 cells per line
 of text), which used to take most of each move's time. On a real-speed
 Model 100, the Zork I opening takes about 11 s instead of 21 s, and eight
 moves take about 22 s instead of 122 s. Assembling with `-D fastscreen=0`
-brings back v0.1's direct output; with `-D statusline=0` as well, the result
-is byte-for-byte v0.1 apart from the REX key fix below.
+brings back v0.1's direct output; with `-D statusline=0` and
+`-D cmdkeys=0` as well, the result is byte-for-byte v0.1 apart from the REX
+key fix below.
 
 ```bash
 make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.bin
 ```
+
+## Keys
+
+While you type a command:
+
+| Key | Does |
+|---|---|
+| ↑ | Brings back the previous command, replacing what you've typed. Press again to go further back. |
+| ↓ | Steps forward again; past the newest command, the line is empty. |
+| BKSP, DEL, ← | Erase the last character. |
+| F1 | types `look` |
+| F2 | types `inventory` |
+| F3 | types `examine ` |
+| F4 | types `take ` |
+| F5 | types `drop ` |
+| F6 | types `open ` |
+| F7 | types `save` |
+| F8 | types `restore` |
+
+Function keys only type the word: add to it if you like (F4 then `lamp`), and
+press ENTER to send it. On the PC-8201A, F1–F5 are the keys themselves and
+F6–F8 are SHIFT+F1–F3. SHIFT+F4 and SHIFT+F5 (F9, F10) do nothing. The
+function-key labels aren't shown, since the status line uses that row.
+
+z100 keeps about the last 200 characters of commands (usually 15–30 of
+them). Empty lines and a command repeated straight away aren't stored twice.
+History starts empty when the game starts or restarts. It takes 200 bytes of
+RAM.
+
+Version 3 games can't receive these keys themselves. The Z-machine only
+passes cursor and function keys to games from version 4 on. So z100 handles
+them while you type, and the game sees an ordinary line of text. Build with
+`-D cmdkeys=0` for v0.1's input instead: ← erases, and the other keys do
+nothing.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/z100.asm` | Interpreter source (8085) |
-| `tools/asm85.py` | 8085 assembler (reproduces v0.1's `z100.hex` byte for byte; `-D NAME=VALUE`, `if`/`else`/`endif`) |
+| `tools/asm85.py` | 8085 assembler (reproduces v0.1's `z100.hex` byte for byte; `-D NAME=VALUE`, `if`/`else`/`endif`, `error`) |
 | `tools/z100pkg.py` | Story → REX blocks (same output as the original `z100pkg.c`) |
 | `tools/z100pkg_gui.py` | Window for the same job: pick a story, machine and REX version |
 | `tools/rexflash.py` | List / install / remove images in a REX flash image file |
@@ -307,6 +342,7 @@ Changes made in 2026, all in this repository:
 - status line on LCD row 8 and the `show_status` opcode (`STATUS=0` to leave out)
 - NEC PC-8201A port (`MODEL=8201`)
 - buffered screen output that redraws only changed cells (`-D fastscreen=0` to leave out)
+- command history on ↑/↓ and word shortcuts on F1–F8 (`-D cmdkeys=0` to leave out)
 - the REX key reset that lets z100 run under VirtualT
 - REX v4.9+ directory layout as a build option (`REX=49`)
 - Python tools: the assembler, the packager (a port of `z100pkg.c`), the
