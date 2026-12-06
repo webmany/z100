@@ -37,8 +37,9 @@ import z100pkg  # noqa: E402
 SOURCE = os.path.join(os.path.dirname(HERE), "src", "z100.asm")
 DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
 # RAM z100 takes besides the game's dynamic memory: its stack, the Z-machine
-# stack, RAM routines and the screen copy (about 3K)
-RAM_OVERHEAD = 3 * 1024
+# stack, RAM routines, the screen copy, command history and transcript buffer
+# (3484 bytes with every option on)
+RAM_OVERHEAD = 3500
 
 
 def story_info(data: bytes) -> dict:

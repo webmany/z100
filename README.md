@@ -113,8 +113,8 @@ ending in 0) and press Enter to install it. Once it's installed,
 `CALL 63012` from BASIC starts the game again (`EXEC 62394` on the PC-8201A).
 
 **Free RAM.** z100 copies the game's dynamic memory into RAM and needs about
-3K more for its stack and screen copy. So Zork I needs about 15K free and
-Hitchhiker's about 13K. If there isn't enough, z100 returns to the menu
+3.4K more for its stack, screen copy, command history and transcript buffer.
+So Zork I needs about 15K free and Hitchhiker's about 13K. If there isn't enough, z100 returns to the menu
 without a message; delete some files and try again. Saved games are
 machine-language (`.CO` type) files in RAM and need room too.
 
@@ -181,9 +181,9 @@ changed. That spares the ROM from scrolling (redrawing all 320 cells per line
 of text), which used to take most of each move's time. On a real-speed
 Model 100, the Zork I opening takes about 11 s instead of 21 s, and eight
 moves take about 22 s instead of 122 s. Assembling with `-D fastscreen=0`
-brings back v0.1's direct output; with `-D statusline=0` and
-`-D cmdkeys=0` as well, the result is byte-for-byte v0.1 apart from the REX
-key fix below.
+brings back v0.1's direct output; with `-D statusline=0`, `-D cmdkeys=0`
+and `-D transcript=0` as well, the result is byte-for-byte v0.1 apart from
+the REX key fix below.
 
 ```bash
 make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.bin
@@ -222,6 +222,32 @@ passes cursor and function keys to games from version 4 on. So z100 handles
 them while you type, and the game sees an ordinary line of text. Build with
 `-D cmdkeys=0` for v0.1's input instead: ← erases, and the other keys do
 nothing.
+
+## Transcript
+
+Type `SCRIPT` in a game and z100 starts recording the game to a text file in
+RAM named after it: `ZORK1.DO` for a game packaged as `ZORK1`. Everything
+the game prints goes in, along with the commands you type, until you type
+`UNSCRIPT` or quit. Afterwards you can open the file in TEXT, print it, or
+upload it with TELCOM.
+
+- **Adds to the end.** If the file is already there, the new transcript
+  goes after it, so several sessions build one file. Delete it in BASIC
+  (`KILL "ZORK1.DO"`) to start afresh.
+- **Survives RESTART and RESTORE.** The transcript stays on (or off) when
+  the game restarts or you restore a saved game.
+- **Whole lines.** Text is written as the game prints it, not wrapped at
+  40 columns, with normal line endings, so TEXT wraps it to fit.
+- **Uses free RAM** as it grows: about as many bytes as the text it holds.
+  That RAM is shared with saved games. If it runs out, z100 stops the
+  transcript with `[Transcript stopped: not enough RAM]` and the game
+  carries on; the file keeps everything up to that point.
+
+z100 collects text in a 250-byte buffer and adds it to the file when you
+press ENTER (or when the buffer fills), so there's a short pause after
+commands with a lot of output. Games that use the Z-machine's
+`output_stream 2` instead of the SCRIPT flag work the same way. Build with
+`-D transcript=0` to leave transcripts out.
 
 ## Layout
 
@@ -343,6 +369,7 @@ Changes made in 2026, all in this repository:
 - NEC PC-8201A port (`MODEL=8201`)
 - buffered screen output that redraws only changed cells (`-D fastscreen=0` to leave out)
 - command history on ↑/↓ and word shortcuts on F1–F8 (`-D cmdkeys=0` to leave out)
+- transcripts (SCRIPT) to a text file in RAM (`-D transcript=0` to leave out)
 - the REX key reset that lets z100 run under VirtualT
 - REX v4.9+ directory layout as a build option (`REX=49`)
 - Python tools: the assembler, the packager (a port of `z100pkg.c`), the

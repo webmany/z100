@@ -52,7 +52,8 @@
 ; * review references, make sure this
 ;   program conforms to the standard
 ;   as best it can
-; * ?support transcript out stream 2?
+; * (transcript, output stream 2: done,
+;   see tchar)
 ; * ?support cmd file in stream 1?
 
 
@@ -159,7 +160,8 @@ pc8201 equ 0
 ; ******* MAIN ROM FUNCTIONS ******** ;
 lcd    equ 4cfah
 lnkfil equ 0233dh
-srccom equ 02272h
+srccom equ 02272h ;find .CO (sets ext)
+srcdo equ 0228ch  ;find .DO (sets ext)
 kilcom equ 021c2h
 makhol equ 06c0ah
 romchget equ 174dh  ;CHGET
@@ -175,7 +177,8 @@ romplot equ 45eah   ;c at col h, row l
 ; ******* MAIN ROM FUNCTIONS ******** ;
 lcd    equ 4b44h
 lnkfil equ 02146h
-srccom equ 02089h
+srccom equ 02089h ;find .CO (sets ext)
+srcdo equ 020a0h  ;find .DO (sets ext)
 kilcom equ 01fd9h
 makhol equ 06b6dh
 romchget equ 12cbh  ;CHGET
@@ -218,6 +221,13 @@ useplot equ (fastscreen + statusline)
 ; Build with "-D cmdkeys=0" for v0.1's
 ; input.
 cmdkeys equ 1
+;Transcript (see tchar): while the
+; game's SCRIPT is on, game text and
+; typed commands are added to a text
+; file in RAM named after the game,
+; e.g. ZORK1.DO. Build with
+; "-D transcript=0" to leave it out.
+transcript equ 1
 
 ; ******* SYSTEM RAM LOCATIONS ****** ;
     if pc8201
@@ -277,6 +287,9 @@ scrsize equ (scrrows*40)
 ; of zero-terminated commands, oldest
 ; first; offsets into it are 1 byte
 histsize equ 200
+;transcript text waiting to be added
+; to the file (see tflush)
+tbufsize equ 250
 
 
 ; **** START OF ROM (ALL BLOCKS) **** ;
@@ -476,6 +489,12 @@ waits: db 'One moment please...'
 waitsend:
 
 setup2:
+    if transcript
+    ;transcript off at start; RESTART
+    ; keeps it as it was
+    xra a
+    sta tron
+    endif
     ;jump here to restart game
 restart:
 ;;    ;temporary stack for startup
@@ -519,6 +538,12 @@ restart:
     lxi h,histsize
     call sub16
     shld histq ;command history
+    xchg
+    endif
+    if transcript
+    lxi h,tbufsize
+    call sub16
+    shld tbufq ;transcript buffer
     xchg
     endif
     lxi h,zstksize
@@ -621,6 +646,9 @@ dozero:
     call safelcd
     ; set up for accessing z-mach. mem
     call setupimage
+    if transcript
+    call tsync ;keep SCRIPT across RESTART
+    endif
     mvi a,'.'
     call safelcd
     ; check version
@@ -982,7 +1010,11 @@ vartable:
     dw var04, var05, var06, var07
     dw var08, var09, ignor, ignor
     dw errop, errop, errop, errop
+    if transcript
+    dw errop, errop, errop, var13
+    else
     dw errop, errop, errop, ignor
+    endif
     dw ignor, ignor
     
 is2op:
@@ -1665,12 +1697,18 @@ zro05:
 zro06:
   ;restore ?(label)
     call restoregame
+    if transcript
+    call tsync ;keep SCRIPT across RESTORE
+    endif
     cc branchtrue  ; branch(true)
     cnc branchfalse ; branch(false)
     jmp t1cret
     
 zro07:
   ;restart
+    if transcript
+    call tflush
+    endif
     jmp restart
     
 zro08:
@@ -1685,6 +1723,10 @@ zro09:
 zro0a:
   ;quit
     pop h ; since runloop left on stk
+    if transcript
+    call tcheck
+    call tflush
+    endif
     jmp endgame
     
 zro0b:
@@ -5455,6 +5497,9 @@ gtdnlp:
     jmp gtllp
 gtnewl:
     call histadd
+    if transcript
+    call tline
+    endif
     ; echo to screen
     if fastscreen
     ;deferred: merges with the scroll
@@ -5779,6 +5824,9 @@ backsp:
     dcr c
     jmp gtllp
 gtnewl:
+    if transcript
+    call tline
+    endif
     ; echo to screen
     if fastscreen
     ;deferred: merges with the scroll
@@ -5800,6 +5848,342 @@ rgtline:
     ret
     endif
 
+
+    if transcript
+;*** transcript (output stream 2) ***
+;The game turns SCRIPT on and off with
+; bit 0 of header Flags 2 (z-mem 11h),
+; or output_stream 2 / -2, which sets
+; that bit. While it is on, printed
+; text and typed commands collect in
+; tbuf (newlines as CR LF) and tflush
+; adds them to the end of a text file
+; in RAM named after the game (NAME.DO;
+; made if missing). If RAM runs out,
+; the transcript stops with a message.
+
+;output_stream number
+var13:
+    lhld op1
+    mov a,l
+    cpi 2
+    jz v13on
+    cpi 0feh ;-2
+    rnz ;streams 1 and -1: screen only
+    mov a,h
+    inr a
+    rnz
+    xra a ;bit off
+    jmp tsetbit
+v13on:
+    mov a,h
+    ora a
+    rnz
+    inr a ;bit on
+    jmp tsetbit
+
+;sets Flags 2 bit 0 to tron (after
+; RESTART or RESTORE reloads it)
+;PRESERVES all regs and flags
+tsync:
+    push psw
+    lda tron
+    call tsetbit
+    pop psw
+    ret
+
+;sets Flags 2 bit 0 to a (0 or 1)
+;PRESERVES b, c, d, e, h, l
+tsetbit:
+    push b
+    push h
+    mov b,a
+    lxi h,11h
+    call zgtblw
+    ani 0feh
+    ora b
+    call zptblw
+    pop h
+    pop b
+    ret
+
+;starts or stops the transcript if the
+; game changed Flags 2 bit 0
+;PRESERVES b, c, d, e, h, l
+tcheck:
+    ;Flags 2 is header byte 11h, always in
+    ;dynamic memory, stored in order at dynbase
+    push h
+    lhld dynbase
+    push d
+    lxi d,11h
+    dad d
+    pop d
+    mov a,m
+    pop h
+    ani 1
+    push b
+    mov b,a
+    lda tron
+    cmp b
+    mov a,b
+    pop b
+    rz ;no change
+    sta tron
+    ora a
+    rnz ;now on: nothing to write yet
+    jmp tflush ;now off: write the rest
+
+;adds char a to the transcript if on
+; (called by printchar)
+;PRESERVES all regs
+tchar:
+    push psw
+    call tcheck
+    lda tron
+    ora a
+    jz tchdone
+    pop psw
+    push psw
+    call tput
+tchdone:
+    pop psw
+    ret
+
+;adds the command just typed (c chars
+; ending at z-mem adx hl-1) and a
+; newline, and writes the transcript
+;PRESERVES all regs
+tline:
+    push psw
+    push b
+    push h
+    call tcheck
+    lda tron
+    ora a
+    jz tldone
+    mov a,l
+    sub c
+    mov l,a
+    mov a,h
+    sbi 0
+    mov h,a
+    mov a,c
+    ora a
+    jz tlcr
+tllp:
+    call zgtblw
+    call tput
+    inx h
+    dcr c
+    jnz tllp
+tlcr:
+    mvi a,0dh
+    call tput
+    call tflush
+tldone:
+    pop h
+    pop b
+    pop psw
+    ret
+
+;puts char a in tbuf (0dh as CR LF),
+; writing tbuf out first if full
+;PRESERVES b, c, d, e, h, l
+tput:
+    push h
+    push psw
+    lda tlen
+    cpi (tbufsize - 1)
+    cnc tflush
+    lda tron ;still on?
+    ora a
+    jz tpoff
+    pop psw
+    call tputb
+    cpi 0dh
+    mvi a,0ah
+    cz tputb
+    pop h
+    ret
+tpoff:
+    pop psw
+    pop h
+    ret
+tputb:
+    push psw
+    push d
+    lhld tbufq
+    lda tlen
+    mov e,a
+    mvi d,0
+    dad d
+    pop d
+    inr a
+    sta tlen
+    pop psw
+    mov m,a
+    ret
+
+;adds tbuf to the end of the
+; transcript file, making the file if
+; needed; stops the transcript if
+; there's no room
+;PRESERVES all regs
+tflush:
+    push psw
+    lda tlen
+    ora a
+    jz tfret
+    push b
+    push d
+    push h
+    ;filnam = game name + .DO
+    lxi h,myname
+    lxi d,filnam
+    lxi b,5
+    call memcopy
+    lxi h,tfext
+    lxi b,4
+    call memcopy
+    call mylnkfil ;fix up directory
+    call mysrcdo ;search dir for .DO
+    jnz tffound ;de -> file
+    ;make an empty file (just EOF) at
+    ; the end of the text files
+    lxi b,1
+    call troom
+    jc tffail
+    call myscnemp ;find empty dir slot
+    jz tffail
+    shld dirslot
+    lxi b,1 ;(myscnemp changed bc)
+    lhld bintab ;end of .DO files
+    push h
+    call mymakhol ;moves bintab up 1
+    pop h
+    mvi m,1ah ;EOF
+    xchg ;de -> file
+    lhld dirslot
+    mvi m,0c0h ;directory flag: .DO
+    inx h
+    mov m,e ;file start ptr
+    inx h
+    mov m,d
+    inx h
+    push d
+    xchg
+    lxi h,filnam
+    lxi b,8
+    call memcopy ;8-byte file name
+    pop d
+    call mylnkfil ;fix up directory
+tffound:
+    ;find the file's EOF
+    xchg
+tfeof:
+    mov a,m
+    cpi 1ah
+    jz tfins
+    inx h
+    jmp tfeof
+tfins:
+    ;make room before it, copy tbuf in
+    lda tlen
+    mov c,a
+    mvi b,0
+    call troom
+    jc tffail
+    call mymakhol
+    xchg ;de -> room
+    lhld tbufq
+    call memcopy
+    call mylnkfil ;fix up directory
+    jmp tfdone
+tffail:
+    ;stop the transcript and say so
+    xra a
+    sta tron
+    call tsetbit
+    sta tlen
+    lxi h,tfmsg
+    mvi b,(tfmsgend - tfmsg)
+tfmlp:
+    mov a,m
+    call printchar
+    inx h
+    dcr b
+    jnz tfmlp
+tfdone:
+    xra a
+    sta tlen
+    pop h
+    pop d
+    pop b
+tfret:
+    pop psw
+    ret
+tfext: db ' DO '
+tfmsg: db 13,'[Transcript stopped: not enough RAM]',13
+tfmsgend:
+
+;carry set if there isn't room for bc
+; more bytes of files: z100's stack
+; must keep stksize bytes below
+; dynbase, and makhol wants 120 bytes
+; between free space and sp (we ask
+; for 128)
+;PRESERVES all regs but flags
+troom:
+    push psw
+    push b
+    push d
+    push h
+    lhld frespc
+    dad b
+    jc trno
+    xchg ;de = new end of free space
+    lhld dynbase
+    lxi b,stksize
+    mov a,l
+    sub c
+    mov l,a
+    mov a,h
+    sbb b
+    mov h,a ;hl = dynbase - stksize
+    mov a,l
+    sub e
+    mov a,h
+    sbb d
+    jc trno
+    lxi h,0
+    dad sp
+    lxi b,128
+    mov a,l
+    sub c
+    mov l,a
+    mov a,h
+    sbb b
+    mov h,a ;hl = sp - 128
+    mov a,l
+    sub e
+    mov a,h
+    sbb d
+    jc trno
+    pop h
+    pop d
+    pop b
+    pop psw
+    ana a ;room
+    ret
+trno:
+    pop h
+    pop d
+    pop b
+    pop psw
+    stc ;no room
+    ret
+    endif
 
 ;cleanup after screen output
 ; (when game ending)
@@ -6152,6 +6536,9 @@ printchar:
     dcr m
     jnz stschr
     pop h
+    endif
+    if transcript
+    call tchar
     endif
     push b
     push d
@@ -8229,6 +8616,19 @@ xxxkeyget:
     ret
     endif
 
+    if transcript
+;calls srcdo: finds .DO file filnam
+xxxmysrcdo:
+    push b
+    call manrom
+    call srcdo
+    push psw
+    call optrom
+    pop psw
+    pop b
+    ret
+    endif
+
     if useplot
 ;plots one character cell through the
 ; ROM (used by vflush and sdshow)
@@ -8613,9 +9013,16 @@ jtab2 equ (bnf + 3)
     if cmdkeys
 keyget equ jtab2
     dw (xxxkeyget - ramfuncsromcopystart)
-jtabend equ (keyget + 3)
+jtab3 equ (keyget + 3)
     else
-jtabend equ jtab2
+jtab3 equ jtab2
+    endif
+    if transcript
+mysrcdo equ jtab3
+    dw (xxxmysrcdo - ramfuncsromcopystart)
+jtabend equ (mysrcdo + 3)
+    else
+jtabend equ jtab3
     endif
 ; end address of jump table in rom:
 offsettableend:
@@ -8711,9 +9118,17 @@ zinit1 equ (ramfuncs + 2)
     endif
     if cmdkeys
 histq equ zinit1 ;command history
-zeroinitmem equ (histq + 2)
+zinit3 equ (histq + 2)
     else
-zeroinitmem equ zinit1
+zinit3 equ zinit1
+    endif
+    if transcript
+;kept over RESTART (not zeroed)
+tbufq equ zinit3 ;transcript buffer
+tron equ (tbufq + 2) ;transcript on
+zeroinitmem equ (tron + 1)
+    else
+zeroinitmem equ zinit3
     endif
 ; **** z-machine variables **** ;
 zsp equ zeroinitmem ;stack pointer
@@ -8768,9 +9183,15 @@ myname equ (currex + 1)
     if cmdkeys
 hlen equ (myname + 5) ;history bytes
 hpos equ (hlen + 1) ;recalled command
-zinit2 equ (hpos + 1)
+zinit4 equ (hpos + 1)
     else
-zinit2 equ (myname + 5)
+zinit4 equ (myname + 5)
+    endif
+    if transcript
+tlen equ zinit4 ;bytes in tbuf
+zinit2 equ (tlen + 1)
+    else
+zinit2 equ zinit4
     endif
 ;END of memory to be zeroed on
 ; (re)start
