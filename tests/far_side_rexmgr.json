@@ -1,0 +1,14 @@
+{
+  "name": "far side: z100 self test, started from REX Manager",
+  "rex": {
+    "install": [
+      "../build/rex/FARSD?.bx"
+    ],
+    "start": "FARSD0",
+    "via": "manager"
+  },
+  "more": " ",
+  "status_line": true,
+  "expect": "far_side.expected",
+  "timeout": 60
+}

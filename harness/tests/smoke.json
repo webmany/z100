@@ -1,0 +1,12 @@
+{
+  "name": "smoke: load HELLO.DO and run it from BASIC",
+  "load": [{"file": "HELLO.DO", "until": "HELLO.DO", "timeout": 10}],
+  "type": [
+    {"text": "BASIC\n", "until": "Ok", "timeout": 15},
+    "LOAD \"HELLO\"\n",
+    "RUN\n"
+  ],
+  "expect": "smoke.expected",
+  "match": "transcript",
+  "timeout": 20
+}

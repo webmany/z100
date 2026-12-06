@@ -1,0 +1,14 @@
+{
+  "name": "far side: z100 self test, all 5 REX blocks (direct start)",
+  "rex": {
+    "install": [
+      "../build/rex/FARSD?.bx"
+    ],
+    "start": "FARSD0",
+    "via": "direct"
+  },
+  "more": " ",
+  "status_line": true,
+  "expect": "far_side.expected",
+  "timeout": 60
+}

@@ -1,0 +1,12 @@
+# build output (make): interpreters, listings, packaged REX blocks
+build/
+# story files and packaged games: Infocom's games aren't redistributable
+*.dat
+*.DAT
+*.z3
+*.bx
+*.BX
+!reference/z100v0.1-portable/z100asm/z100.bx
+__pycache__/
+*.pyc
+.DS_Store

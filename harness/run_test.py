@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+# This file is part of z100, which is based on z100 v0.1,
+# Copyright (C) 2015 Clinton Reddekop.
+#
+# z100 is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 3 of the License, or (at your option) any later
+# version. It is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+# more details: COPYING, or <https://www.gnu.org/licenses/gpl-3.0.html>.
+"""Drive VirtualT over its socket and check the LCD output against expected lines.
+
+A test is a JSON file (paths are relative to it):
+
+    {
+      "name": "far side",
+      "rex": {                                 # optional: run a REX image
+        "install": ["../build/rex/FARSD?.bx"], #   blocks to add to the sandbox flash
+        "start": "FARSD0",                     #   image to start
+        "via": "direct"                        #   or "manager" (REX Manager menus)
+      },
+      "restart": false,                        # jump to the ROM reset vector first
+      "load": [{"file": "ZM.DO", "until": "ZM.DO", "timeout": 10}],
+      "type": [                                # typed via the ROM key buffer; \\n = Enter
+        {"text": "BASIC\\n", "until": "Ok", "timeout": 15},
+        "RUN \\"ZM\\"\\n"                      # a plain string just waits type_wait secs
+      ],
+      "type_wait": 2,
+      "more": " ",                             # key to send whenever "[more]" shows
+      "prompt": ">",                           # wait for this input prompt (last
+                                               #   non-blank row) before each "type"
+      "expect": "far_side.expected",
+      "match": "transcript",                   # or "screen" (final 8x40 screen only)
+      "wrap": 40,                              # word-wrap expected lines like z100
+      "speed": "max",                          # emulation speed (default: real 2.4MHz)
+      "status_line": true,                     # row 8 is z100's status line: prompts
+                                               #   and [more] are looked for in rows 1-7
+      "status": "West of House  Score:0  Moves:1",  # optional: expected final status
+                                               #   row (runs of spaces count as one)
+      "timeout": 60
+    }
+
+Each test runs in a fresh VirtualT with a sandboxed $HOME (copies of your
+ROMs, RAM.bin, REX flash and prefs), so your real setup is never modified.
+--no-launch attaches to a VirtualT you started with "virtualt -p PORT"
+instead (no sandbox, no REX install).
+
+Don't use VirtualT's cold_boot, reset, key or step socket commands on macOS:
+they crash the app.
+
+--no-status-line is for z100 built with STATUS=0: it ignores the specs'
+"status_line" and "status" keys.
+
+Usage:
+    run_test.py TEST.json [...] [--port 7310] [--no-launch] [--keep] [--log FILE]
+                [--no-status-line] [--model m100|m102|pc8201]
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import sys
+import tempfile
+import textwrap
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+from vt import DEFAULT_PORT, VirtualT, VTError, make_sandbox  # noqa: E402
+
+RIGHT, ENTER, TAB = "\x1c", "\n", "\t"
+
+
+def match_in_order(expected: list[str], seen: list[str]) -> tuple[bool, int]:
+    """Return (all matched, number matched) for expected lines as a subsequence of seen."""
+    i = 0
+    for line in seen:
+        if i < len(expected) and line.rstrip() == expected[i]:
+            i += 1
+    return i == len(expected), i
+
+
+def load_expected(path: str, width: int) -> list[str]:
+    out = []
+    for line in open(path):
+        line = line.rstrip()
+        if line:
+            out += textwrap.wrap(line, width, break_long_words=True,
+                                 break_on_hyphens=False) or [line]
+    return out
+
+
+def prepare_rex(spec: dict, base: str, m100_dir: str) -> None:
+    """Install the spec's REX blocks into the sandbox's flash copy."""
+    from rexflash import RexFlash
+
+    flash_path = os.path.join(m100_dir, "rex_flash.bin")
+    fl = RexFlash(open(flash_path, "rb").read())
+    for pattern in spec["rex"].get("install", []):
+        files = sorted(glob.glob(os.path.join(base, pattern)))
+        if not files:
+            raise VTError(f"rex install: nothing matches {pattern}")
+        for f in files:
+            name = os.path.splitext(os.path.basename(f))[0]
+            if any(e[2] == name for e in fl.entries()):
+                fl.remove(name)
+            fl.install(name, open(f, "rb").read())
+    open(flash_path, "wb").write(fl.data)
+
+
+class Runner:
+    def __init__(self, vt: VirtualT, spec: dict, base: str):
+        self.vt, self.spec, self.base = vt, spec, base
+
+    def text_rows(self) -> list[str]:
+        """Screen rows that hold scrolling text (all but a status line)."""
+        rows = self.vt.screen_ram()
+        return rows[:-1] if self.spec.get("status_line") else rows
+
+    def until(self, text: str | None, secs: float, what: str) -> None:
+        """Wait until `text` is on screen (substring of a row), or just wait `secs`."""
+        if not text:
+            self.vt.pump(secs)
+            return
+        if not self.vt.wait_for(lambda: any(text in r for r in self.vt.screen_ram()), secs):
+            raise VTError(f"{what}: {text!r} never appeared; screen={self.vt.screen_ram()}")
+
+    def wait_prompt(self, prompt: str, secs: float) -> None:
+        """Wait until the game is waiting for input: the last non-blank row is
+        exactly `prompt`. Presses the "more" key at any [more] on the way."""
+        more = self.spec.get("more")
+
+        def ready() -> bool:
+            rows = [r for r in self.text_rows() if r.strip()]
+            if rows and rows[-1].strip() == "[more]" and more is not None:
+                self.vt.type_text(more)
+                return False
+            return bool(rows) and rows[-1].rstrip() == prompt
+
+        if not self.vt.wait_for(ready, secs):
+            raise VTError(f"no {prompt!r} prompt within {secs}s; screen={self.vt.screen_ram()}")
+
+    def basic(self) -> None:
+        if self.vt.model == "pc8201":
+            # The NEC menu has no Select: prompt; BASIC is highlighted first.
+            self.until("TELCOM", 20, "menu")
+            self.vt.pump(1.5)
+            self.vt.type_text("\n")
+        else:
+            self.until("Select:", 20, "menu")
+            self.vt.pump(1)
+            self.vt.type_text("BASIC\n")
+        self.until("Ok", 15, "BASIC")
+
+    def start_rex(self, rex: dict, m100_dir: str) -> None:
+        from rexflash import RexFlash
+
+        vt = self.vt
+        fl = RexFlash(open(os.path.join(m100_dir, "rex_flash.bin"), "rb").read())
+        target = rex["start"]
+        if rex.get("via", "direct") == "direct":
+            vt.rex_select(fl.sector_of(target))
+            vt.cmd("run")
+            self.basic()
+            vt.type_text(vt.machine.start_rex + "\n")
+            return
+        if vt.model == "pc8201":
+            raise VTError("REX Manager isn't emulated for the PC-8201; use \"via\": \"direct\"")
+        # REX Manager: it is the option ROM in sector 0.
+        vt.rex_select(0)
+        vt.cmd("run")
+        self.basic()
+        vt.type_text("CALL 63012\n")
+        self.until("Start REX Manager", 20, "REX Manager prompt")
+        vt.type_text("Y")
+        self.until("Group<TAB>", 20, "REX Manager")
+        vt.type_text(TAB)
+        self.until("Group<TAB>:ROM", 10, "ROM group")
+        names = [w for r in vt.screen_ram()[2:6] for w in r.split()]
+        names = [n.rstrip("*") for n in names if n != "------"]
+        if target not in names:
+            raise VTError(f"{target} is not in REX Manager's ROM group: {names}")
+        vt.type_text(RIGHT * names.index(target) + ENTER)
+        self.until("Install ROM", 10, "install prompt")
+        vt.type_text("Y")
+
+    def run(self, m100_dir: str | None) -> bool:
+        vt, spec, base = self.vt, self.spec, self.base
+        name = spec.get("name", "test")
+        expected = load_expected(os.path.join(base, spec["expect"]), spec.get("wrap", 40))
+        mode = spec.get("match", "transcript")
+        timeout = float(spec.get("timeout", 60))
+        vt.pump(2)
+
+        if spec.get("restart"):
+            vt.cmd("halt")
+            vt.cmd("wr pc=0")
+            vt.cmd("run")
+            self.until("Select:", 20, "restart")
+        for item in spec.get("load", []):
+            item = {"file": item} if isinstance(item, str) else item
+            f = item["file"]
+            vt.load(f if os.path.isabs(f) else os.path.join(base, f))
+            self.until(item.get("until"), item.get("timeout", 4), f"load {f}")
+        if spec.get("load"):
+            # load resets the machine; keys typed before the menu is fully up are lost.
+            self.until("Select:", 20, "menu after load")
+            vt.pump(1.5)
+
+        if spec.get("speed"):
+            vt.cmd(f"speed {spec['speed']}")   # "max", "2.4" or "friendly"
+        vt.screen.__init__()  # fresh screen model for this test
+        # lcd_mon events don't model scrolling, so the transcript is built from
+        # FE00 snapshots (wait_for) instead.
+        if spec.get("rex"):
+            if m100_dir is None:
+                raise VTError("REX tests need a launched (sandboxed) VirtualT")
+            self.start_rex(spec["rex"], m100_dir)
+        prompt = spec.get("prompt")
+        for item in spec.get("type", []):
+            item = {"text": item} if isinstance(item, str) else item
+            if prompt is not None:
+                self.wait_prompt(prompt, spec.get("prompt_timeout", 60))
+            before = vt.screen_ram()
+            text = item["text"]
+            if prompt is not None and text.endswith("\n") and text.strip():
+                # type the command, wait for its echo, then press Enter, as a
+                # person would: with the Enter already queued, a long reply can
+                # scroll the command off between two snapshots
+                echo = prompt + text[:-1]
+                vt.type_text(text[:-1])
+                vt.wait_for(lambda: any(r.rstrip() == echo for r in self.text_rows()), 10)
+                text = "\n"
+            vt.type_text(text)
+            if prompt is not None:
+                # don't mistake the old prompt for the next one
+                vt.wait_for(lambda: vt.screen_ram() != before, 10)
+            self.until(item.get("until"), item.get("timeout", spec.get("type_wait", 2)),
+                       f"typing {item['text']!r}")
+        if spec.get("keys"):
+            vt.keys(*spec["keys"])
+
+        more = spec.get("more")
+
+        def seen() -> list[str]:
+            return vt.screen.lines() if mode == "screen" else vt.screen.history
+
+        def done() -> bool:
+            rows = [r for r in self.text_rows() if r.strip()]
+            if more is not None and rows and rows[-1].strip() == "[more]":
+                vt.type_text(more)
+            return match_in_order(expected, seen())[0] and status_ok()
+
+        want = " ".join(spec["status"].split()) if "status" in spec else None
+
+        def status_ok() -> bool:
+            return want is None or " ".join(vt.screen_ram()[-1].split()) == want
+
+        t0 = time.monotonic()
+        vt.wait_for(done, timeout)
+        ok, n = match_in_order(expected, seen())
+        status_good = status_ok()
+        print(f"{'PASS' if ok and status_good else 'FAIL'}  {name}  ({time.monotonic() - t0:.1f}s)")
+        if not status_good:
+            print(f"  status line {' '.join(vt.screen_ram()[-1].split())!r}, expected {want!r}")
+        if not ok:
+            print(f"  matched {n}/{len(expected)}; next expected: {expected[n]!r}")
+            if mode == "transcript":
+                print("  transcript seen:")
+                for line in vt.screen.history[-40:]:
+                    print("    :" + line)
+            print("  final screen:")
+            for line in vt.screen_ram():
+                print("    |" + line)
+        return ok and status_good
+
+
+class _Kept:
+    def __init__(self, path: str):
+        self.path = path
+
+    def __enter__(self) -> str:
+        return self.path
+
+    def __exit__(self, *exc) -> None:
+        pass
+
+
+def run_test(path: str, args) -> bool:
+    spec = json.load(open(path))
+    if not args.status_line:
+        spec.pop("status_line", None)
+        spec.pop("status", None)
+    base = os.path.dirname(os.path.abspath(path))
+    vt = VirtualT(args.host, args.port, model=args.model)
+    try:
+        if not args.launch:
+            vt.connect()
+            return Runner(vt, spec, base).run(None)
+        # --keep leaves VirtualT running, so its sandbox must outlive this run.
+        ctx = (_Kept(tempfile.mkdtemp(prefix="vt-home-")) if args.keep
+               else tempfile.TemporaryDirectory(prefix="vt-home-"))
+        with ctx as home:
+            if args.keep:
+                print(f"  sandbox HOME: {home}")
+            m100 = make_sandbox(home, model=args.model)
+            if spec.get("rex"):
+                prepare_rex(spec, base, m100)
+            try:
+                vt.launch(home=home)
+                return Runner(vt, spec, base).run(m100)
+            finally:
+                vt.close(terminate=not args.keep)
+    except VTError as e:
+        print(f"ERROR  {spec.get('name', path)}: {e}")
+        return False
+    finally:
+        if args.log:
+            open(args.log, "a").write("\n".join(vt.log) + "\n")
+        if vt.sock:
+            vt.close()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("tests", nargs="+")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--launch", action=argparse.BooleanOptionalAction, default=True,
+                    help="start a sandboxed VirtualT per test (default) or attach to a running one")
+    ap.add_argument("--keep", action="store_true", help="leave each launched VirtualT running")
+    ap.add_argument("--log", help="append the raw socket log here")
+    ap.add_argument("--model", choices=["m100", "m102", "pc8201"], default="m100",
+                    help="machine VirtualT emulates (default m100; m102 = Tandy 102, "
+                         "pc8201 = NEC PC-8201A)")
+    ap.add_argument("--status-line", action=argparse.BooleanOptionalAction, default=True,
+                    help="--no-status-line: z100 was built with STATUS=0 (8 text rows)")
+    args = ap.parse_args()
+
+    results = [run_test(t, args) for t in args.tests]
+    print(f"{sum(results)}/{len(results)} passed")
+    return 0 if all(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

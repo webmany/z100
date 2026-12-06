@@ -1,0 +1,14 @@
+{
+  "name": "Hitchhiker's Guide r59: opening moves (make HITCH=path test-hitch)",
+  "rex": {"install": ["../build/rex/HITCH?.bx"], "start": "HITCH0", "via": "direct"},
+  "speed": "max",
+  "more": " ",
+  "status_line": true,
+  "status": "Front of House  Score:10  Moves:11",
+  "prompt": ">",
+  "type": ["turn on light\n", "get up\n", "get gown\n", "wear gown\n", "open pocket\n",
+           "take analgesic\n", "get all\n", "south\n", "get mail\n", "south\n",
+           "lie down\n"],
+  "expect": "hitchhiker.expected",
+  "timeout": 60
+}

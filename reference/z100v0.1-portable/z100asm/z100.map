@@ -1,0 +1,25 @@
+ VirtualT 1.8.1-majick, Linker
+ Linker Map File - z100.map
+
+                                 Section Info
+                  Section    Type  Address  End Addr  Size(Bytes)
+                ---------  ------  -------  --------  ----------
+                    .aseg    code   0x0000    0x00bd    0x00be
+                    .aseg    code   0x0100    0x2180    0x2081
+
+
+               Code size = 8511,  Data size = 0,  Total = 8511
+
+
+
+                              Symbols - Sorted by Name
+                     Name  Address       Type  File
+                ---------  -------  ---------  ---------
+
+
+
+                              Symbols - Sorted by Address
+                     Name  Address       Type  File
+                ---------  -------  ---------  ---------
+
+

@@ -1,0 +1,293 @@
+# z100 — Z-machine interpreter for the TRS-80 Model 100 and NEC PC-8201A
+
+Plays version 3 Z-code games (Zork and friends) on a Model 100, with the
+game stored in a REX flash cartridge. Built on **z100 v0.1** by Clinton
+Reddekop (2015, GPL v3); the original is kept unmodified in
+`reference/z100v0.1-portable/`.
+
+## How it works
+
+`tools/z100pkg.py` splits a story into up to five 32K REX blocks
+(`NAME0.BX` … `NAME4.BX`). Block 0 holds the interpreter (8.5K of 8085 code)
+plus the start of the story; the other blocks hold the rest, each with a copy
+of the interrupt stubs. You load the blocks into REX and start block 0 from
+REX Manager's ROM group. At startup z100 copies the game's dynamic memory
+into RAM and finds its other blocks by scanning the REX directory; story pages
+are then read straight out of flash.
+
+## Putting a game (.DAT file) into REX
+
+Infocom's PC releases store each game as a `.DAT` file (`ZORK1.DAT`,
+`HITCHHIK.DAT`, …). It's the Z-code story file itself, the same thing other
+interpreters call `.z3` or `.zip`, so no conversion is needed.
+
+**1. Check the file.** z100 runs version 3 games only (Zork I–III,
+Hitchhiker's, Planetfall, Enchanter, Deadline and most of Infocom's other
+early titles). The first byte of the file is the version:
+
+```bash
+python3 -c "import sys; d=open(sys.argv[1],'rb').read(); print('version', d[0], ' release', d[2]*256+d[3], ' dynamic memory', d[14]*256+d[15], 'bytes')" ZORK1.DAT
+```
+
+It must say `version 3`. Versions 4 and up (A Mind Forever Voyaging, Trinity,
+Beyond Zork, …) won't package. The game's dynamic memory can be at most
+20480 bytes; the packager says so if a game is over either limit.
+
+**2. Package it.** Pick a name of up to 5 letters or digits, in capitals
+(REX finds the blocks by name, and z100 matches the case exactly):
+
+```bash
+make GAME=~/Downloads/ZORK1.DAT NAME=ZORK1 game
+```
+
+This writes `build/rex/ZORK10.bx`, `ZORK11.bx`, … One block holds about 20K
+of story, and each further block about 31.5K. Zork I (85K) needs 3 blocks and
+Hitchhiker's (111K) 4; the limit is 5. Add `MODEL=8201` for the PC-8201A,
+`REX=49` for REX v4.9 and later (the directory moved from 4400h to 6400h),
+or `STATUS=0` for no status line. Without `make`, the same thing is
+
+```bash
+python3 tools/z100pkg.py ZORK1.DAT --interp build/z100-rex48.bin --name ZORK1 -o build/rex
+```
+
+Or use the window: `python3 tools/z100pkg_gui.py` (`py tools\z100pkg_gui.py`
+on Windows). Choose the story file and it shows the version, how many blocks
+the story needs and how much free RAM it will want, and fills in the name.
+Pick the machine, REX version and status line, choose an output folder and
+press Package. It assembles the matching interpreter from `src/z100.asm`
+itself, so it doesn't need `make`. Away from this folder, point "Or use
+file" at an interpreter `.bin` built elsewhere. If blocks with the same
+name are already in the folder, it asks before replacing them, and removes
+leftover extra blocks from a longer story.
+
+The window needs Python with Tk. The python.org installers for Windows and
+macOS include it. On Linux, install `python3-tk`. With Homebrew, install
+`python-tk@3.x` for your Python version. Apple's own `/usr/bin/python3`
+comes with an old Tk 8.5 that aborts on recent macOS, so use another Python
+there.
+
+Repackaging overwrites the files, but delete any old `ZORK1*.bx` first if
+the new interpreter or story needs fewer blocks. Stale extra blocks would
+otherwise be left behind.
+
+**3. Load the blocks into REX.** In REX Manager's ROM Group page, load every
+`NAME?.bx` file of the game into its own REX block. Each block takes one
+32K sector, and z100 looks for them anywhere in sectors 6–31. Several games
+can be installed at once as long as their names differ.
+
+**4. Start it.** In the same ROM Group page, select `ZORK10` (the block
+ending in 0) and press Enter to install it. Once it's installed,
+`CALL 63012` from BASIC starts the game again (`EXEC 62394` on the PC-8201A).
+
+**Free RAM.** z100 copies the game's dynamic memory into RAM and needs about
+3K more for its stack and screen copy. So Zork I needs about 15K free and
+Hitchhiker's about 13K. If there isn't enough, z100 returns to the menu
+without a message; delete some files and try again. Saved games are
+machine-language (`.CO` type) files in RAM and need room too.
+
+**In VirtualT**, you can install blocks straight into a copy of its flash
+image instead of using REX Manager:
+
+```bash
+cp ~/Documents/"VT Emulation"/M100/rex_flash.bin /tmp/rex_flash.bin   # work on a copy
+python3 tools/rexflash.py /tmp/rex_flash.bin install build/rex/ZORK1?.bx
+python3 tools/rexflash.py /tmp/rex_flash.bin ls
+```
+
+Copy it back with VirtualT closed, after keeping a backup of the original.
+
+## Tandy 102
+
+The 102 runs the same build; there's no separate option. Its ROM differs from
+the Model 100's in only 355 bytes (mostly the menu and date code), and every
+ROM routine and RAM address z100 uses is identical on both. Start it the
+same way, from REX Manager or with `CALL 63012`.
+
+VirtualT 1.7.1 can emulate a 102 (`run_test.py --model m102`), but its REX
+emulation doesn't work there: on the 102 the option ROM reads as FFh. So the REX tests run on the Model 100 only; the BASIC smoke test runs on
+both.
+
+## NEC PC-8201A
+
+`MODEL=8201` builds for the PC-8201A (REX# supports it). Its ROM is a sibling
+of the Model 100's, so z100 is the same program with different addresses:
+ROM routines (`LCD` 4CFAh, `CHGET` 174Dh, …), RAM variables (cursor F3E5h,
+file directory F886h, BASIC pointers FAE3h–FAE9h, …) and bank switching
+through port A1h, which port A0h reads back, instead of port E8h with its
+RAM copy at FF45h. All the addresses are in the `if pc8201` block at the
+top of `src/z100.asm`.
+
+```bash
+make MODEL=8201 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-pc8201-rex48.bin
+```
+
+Start a game from BASIC with `EXEC 62394`, the PC-8201's equivalent of
+`CALL 63012`. It always switches in RAM bank 0, so run z100 from bank 0.
+
+The emulated PC-8201 passes the self-test (all 5 REX blocks), the Zork I and
+Hitchhiker's openings, and save/restore. It hasn't been tried on a real
+PC-8201A, and REX Manager for the NEC isn't emulated, so tests start the game
+directly. `make MODEL=8201 test` runs the PC-8201 tests.
+
+## Screen
+
+Game text scrolls in rows 1–7. Row 8, the Model 100's function-key label
+row, holds a reverse-video status line: the location on the left, and
+`Score:N  Moves:N` (or `Time: H:MM am` for time games) on the right. z100
+locks that row with the ROM's `ESC T` while a game runs, so text never scrolls
+over it, and unlocks it (`ESC U`) on exit. `[more]` appears after six lines.
+
+The status line is a build option. `STATUS=0` builds v0.1's screen instead:
+no status line, 8 rows of text, `[more]` after seven lines, and the header
+flag telling the game there is no status line.
+
+Screen output is buffered. z100 keeps a RAM copy of the text rows, writes
+game text into it, and only redraws the LCD cells that changed when it needs
+input or shows `[more]`. The status line likewise replots only the cells that
+changed. That spares the ROM from scrolling (redrawing all 320 cells per line
+of text), which used to take most of each move's time. On a real-speed
+Model 100, the Zork I opening takes about 11 s instead of 21 s, and eight
+moves take about 22 s instead of 122 s. Assembling with `-D fastscreen=0`
+brings back v0.1's direct output; with `-D statusline=0` as well, the result
+is byte-for-byte v0.1 apart from the REX key fix below.
+
+```bash
+make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.bin
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/z100.asm` | Interpreter source (8085) |
+| `tools/asm85.py` | 8085 assembler (reproduces v0.1's `z100.hex` byte for byte; `-D NAME=VALUE`, `if`/`else`/`endif`) |
+| `tools/z100pkg.py` | Story → REX blocks (same output as the original `z100pkg.c`) |
+| `tools/z100pkg_gui.py` | Window for the same job: pick a story, machine and REX version |
+| `tools/rexflash.py` | List / install / remove images in a REX flash image file |
+| `tools/zstory.py` | Builds small v3 test stories from Python |
+| `tests/` | Test stories and VirtualT test definitions |
+| `harness/` | VirtualT socket driver and test runner |
+| `reference/z100v0.1-portable/` | Clinton Reddekop's original z100 v0.1, unmodified |
+| `COPYING` | GNU General Public License v3 |
+
+## Building
+
+```bash
+make                                  # Model 100 and PC-8201, both REX layouts
+make GAME=zork1.z3 NAME=ZORK1 game    # -> build/rex/ZORK10.bx ...
+```
+
+REX v4.8 and older keep their directory at `4400h`, v4.9+ at `6400h`.
+`make` builds both; `REX=49` picks the newer one for `game`/`package`
+(the default, 48, matches VirtualT's REX image).
+
+### Windows, macOS and Linux
+
+The assembler (`tools/asm85.py`) and the packager (`tools/z100pkg.py`) are
+plain Python 3.7 or newer, using only the standard library, so they run
+on any of the three. They have been run on macOS only so far. On macOS and
+Linux, `make` works as shown. Windows has no `make` by default, so run the
+scripts directly, with `py` in place of `python3`:
+
+```bat
+py tools\asm85.py src\z100.asm -D namdir=04400h --bin build\z100-rex48.bin --start 0 --end 0x7fff
+py tools\z100pkg.py ZORK1.DAT --interp build\z100-rex48.bin --name ZORK1 -o build\rex
+```
+
+The `-D` options match the `make` options: `namdir=06400h` for `REX=49`,
+`pc8201=1` for `MODEL=8201`, `statusline=0` for `STATUS=0`. Create the
+`build` folder first if it doesn't exist (the packager makes `build\rex`
+itself). To package games only, you need just `z100pkg.py` and an
+already-built interpreter `.bin`, copied from any machine.
+
+The packager window (`tools/z100pkg_gui.py`) uses Tk, which also comes with
+Python. On Linux it may need the `python3-tk` package.
+
+The test harness (`harness/`) drives VirtualT on macOS and isn't portable.
+
+## Testing in VirtualT
+
+```bash
+make test
+```
+
+Zork I (release 88) and The Hitchhiker's Guide to the Galaxy (release 59)
+aren't included; to play their opening moves against your own copies:
+
+```bash
+make ZORK1=~/Downloads/zork1.dat test-zork1
+make HITCH=~/Downloads/hitchhiker/HITCHHIK.DAT test-hitch   # Hitchhiker's r59
+```
+
+In specs with a `"prompt"`, the runner types each command, waits for its
+echo, then presses Enter. With output buffered, a reply long enough to reach
+`[more]` scrolls the command line away almost at once (v0.1 does the same,
+only more slowly), so a queued Enter could hide it from the transcript.
+
+Test specs for z100 set `"status_line": true`, so the runner looks for the
+`>` prompt and `[more]` in rows 1–7. `"status"` checks the final status row.
+`make STATUS=0 test` (or `run_test.py --no-status-line`) runs the same tests
+against the build without the status line.
+
+Each test launches VirtualT (`/Applications/VirtualT.app`) with a private
+`$HOME` holding copies of your ROMs, RAM, REX flash and preferences, installs
+the blocks into that flash copy, starts the game (directly, or through REX
+Manager's menus) and checks the screen text. Your own VirtualT setup is never
+written to.
+
+Things learned the hard way about VirtualT 1.7.1 on macOS:
+
+- The socket commands `key`, `cold_boot`, `reset` and `step` crash the app
+  (they run GUI code off the main thread). The harness types by filling the
+  ROM's keyboard buffer (`FFAAh` count, 2-byte entries from `FFABh`; Enter is
+  `13,1`) and restarts by jumping to address 0.
+- Port 7000 belongs to macOS AirPlay; the harness uses 7310.
+- The prefs file remembers the model and speed VirtualT last ran with, so the
+  sandbox sets `Model` and `fullspeed` itself.
+- REX works on an emulated Model 100 and PC-8201 (option ROM switched in via
+  port A1h there), but not on the Tandy 102.
+- On the PC-8201, REX reads give FFh unless VirtualT started from a RAM.bin
+  whose last byte is 1. The sandbox writes one (96K of zeros, then `00 01`),
+  and the launcher then restarts the machine in the main ROM.
+- The sandbox doesn't copy your saved RAM for models other than the Model 100,
+  since it can resume into any state.
+- Socket memory reads of `0000–7FFF` go through the REX state machine while
+  the option ROM is banked in, so `rr all` (which reads `M`) can disturb REX.
+- **REX key bug:** VirtualT's REX emulation keeps counting its unlock-key
+  matcher past the 6-byte key on reads of `0000h` after an unlock, then drops
+  the first byte of the next key. z100 v0.1 failed with `ERROR #f22c` because
+  of it; `rexkey` in `src/z100.asm` now reads `0008h` first to reset the
+  matcher (harmless on real hardware).
+
+## Credits and license
+
+z100 was written by **Clinton Reddekop**: z100 v0.1, Copyright (C) 2015
+Clinton Reddekop, released under the GNU General Public License version 3 or
+later. The Z-machine interpreter, its REX paging and the original story
+packager `z100pkg.c` are his work. This project is a modified version of it.
+His release is kept unchanged in `reference/z100v0.1-portable/`, and his
+copyright and license notice stay at the top of `src/z100.asm`.
+
+Changes made in 2026, all in this repository:
+
+- status line on LCD row 8 and the `show_status` opcode (`STATUS=0` to leave out)
+- NEC PC-8201A port (`MODEL=8201`)
+- buffered screen output that redraws only changed cells (`-D fastscreen=0` to leave out)
+- the REX key reset that lets z100 run under VirtualT
+- REX v4.9+ directory layout as a build option (`REX=49`)
+- Python tools: the assembler, the packager (a port of `z100pkg.c`), the
+  packager window, the REX flash tool and the VirtualT test harness
+
+z100 and these changes are free software under the GNU General Public License
+v3 or later; see `COPYING`. They come with no warranty. Every file added in
+this project is under the same license. The source files carry the notice at
+the top. The data files that can't hold one (the test specs and expected
+output in `tests/` and `harness/tests/`, and `HELLO.DO`) are covered by this
+paragraph. The one exception is the game text quoted in
+`tests/zork1.expected` and `tests/hitchhiker.expected`: that is Infocom's
+output, used only to check the interpreter, and isn't licensed here.
+
+z100 follows Graham Nelson's *Z-Machine Standards Document* and Marnix
+Klooster's *The Z-machine, And How To Emulate It*, as the original credits.
+Zork, The Hitchhiker's Guide to the Galaxy and the other Infocom games are
+not part of this project; use your own copies.

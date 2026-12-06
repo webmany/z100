@@ -1,0 +1,26 @@
+{
+  "name": "Zork I r88: opening moves (make ZORK1=path test-zork1)",
+  "rex": {
+    "install": [
+      "../build/rex/ZORK1?.bx"
+    ],
+    "start": "ZORK10",
+    "via": "direct"
+  },
+  "speed": "max",
+  "more": " ",
+  "status_line": true,
+  "status": "Living Room  Score:10  Moves:7",
+  "prompt": ">",
+  "type": [
+    "open mailbox\n",
+    "south\n",
+    "east\n",
+    "open window\n",
+    "enter house\n",
+    "take bottle\n",
+    "west\n"
+  ],
+  "expect": "zork1.expected",
+  "timeout": 60
+}
