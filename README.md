@@ -27,6 +27,8 @@ interpreters call `.z3` or `.zip`, so no conversion is needed.
 
 ### The easy way: the packager window
 
+![The z100 story packager window after packaging ZORK1.DAT for a Model 100 with REX v4.8: the story's version, release, serial and size, 3 REX blocks and about 15K of free RAM needed, and the three ZORK1 blocks written](docs/z100pkg_gui.png)
+
 `tools/z100pkg_gui.py` does the checking and packaging (steps 1 and 2 under
 "From the command line") in one window, with no
 `make` and no command-line options to remember:
@@ -200,6 +202,7 @@ make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.b
 | `harness/` | VirtualT socket driver and test runner |
 | `reference/z100v0.1-portable/` | Clinton Reddekop's original z100 v0.1, unmodified |
 | `COPYING` | GNU General Public License v3 |
+| `docs/` | Images for this README |
 
 ## Building
 
