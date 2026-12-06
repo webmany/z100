@@ -16,7 +16,8 @@
 #   MODEL=8201  NEC PC-8201A instead of the Model 100 / Tandy 102
 #   STATUS=0    no status line (z100 v0.1's 8-row screen)
 #   REX=49      REX v4.9+ directory layout
-# The interpreter is build/z100-[pc8201-]rexNN[-nostatus].bin.
+#   DEBUG=1     turn on the debug checks (see "debug" in src/z100.asm)
+# The interpreter is build/z100-[pc8201-]rexNN[-nostatus][-debug].bin.
 
 PY      ?= python3 -I
 ASM      = $(PY) tools/asm85.py
@@ -28,8 +29,10 @@ REX     ?= 48
 MODEL   ?= 100
 # Status line on LCD row 8 (1) or not (0).
 STATUS  ?= 1
+# Debug checks off (0) or on (1).
+DEBUG   ?= 0
 IS8201   = $(filter 8201,$(MODEL))
-VARIANT  = $(if $(IS8201),pc8201-)rex$(REX)$(if $(filter 0,$(STATUS)),-nostatus)
+VARIANT  = $(if $(IS8201),pc8201-)rex$(REX)$(if $(filter 0,$(STATUS)),-nostatus)$(if $(filter 1,$(DEBUG)),-debug)
 INTERP   = build/z100-$(VARIANT).bin
 # the test runner must know the machine and whether row 8 is a status line
 RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201) \
@@ -46,6 +49,7 @@ build/z100-%.bin: src/z100.asm tools/asm85.py
 	$(ASM) $< -D namdir=$(if $(findstring rex49,$*),06400h,04400h) \
 	    -D statusline=$(if $(findstring nostatus,$*),0,1) \
 	    -D pc8201=$(if $(findstring pc8201,$*),1,0) \
+	    -D debug=$(if $(findstring debug,$*),1,0) \
 	    --bin $@ --lst $(@:.bin=.lst) --start 0 --end 0x7fff
 
 stories: build/stories/far_side.z3

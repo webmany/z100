@@ -181,9 +181,9 @@ changed. That spares the ROM from scrolling (redrawing all 320 cells per line
 of text), which used to take most of each move's time. On a real-speed
 Model 100, the Zork I opening takes about 11 s instead of 21 s, and eight
 moves take about 22 s instead of 122 s. Assembling with `-D fastscreen=0`
-brings back v0.1's direct output; with `-D statusline=0`, `-D cmdkeys=0`
-and `-D transcript=0` as well, the result is byte-for-byte v0.1 apart from
-the REX key fix below.
+brings back v0.1's direct output; with `-D statusline=0`, `-D cmdkeys=0`,
+`-D transcript=0` and `-D debug=1` as well, the result is byte-for-byte v0.1
+apart from the REX key fix below.
 
 ```bash
 make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.bin
@@ -290,7 +290,8 @@ py tools\z100pkg.py ZORK1.DAT --interp build\z100-rex48.bin --name ZORK1 -o buil
 ```
 
 The `-D` options match the `make` options: `namdir=06400h` for `REX=49`,
-`pc8201=1` for `MODEL=8201`, `statusline=0` for `STATUS=0`. Create the
+`pc8201=1` for `MODEL=8201`, `statusline=0` for `STATUS=0`, `debug=1` for
+`DEBUG=1`. Create the
 `build` folder first if it doesn't exist (the packager makes `build\rex`
 itself). To package games only, you need just `z100pkg.py` and an
 already-built interpreter `.bin`, copied from any machine.
@@ -323,6 +324,14 @@ Test specs for z100 set `"status_line": true`, so the runner looks for the
 `>` prompt and `[more]` in rows 1–7. `"status"` checks the final status row.
 `make STATUS=0 test` (or `run_test.py --no-status-line`) runs the same tests
 against the build without the status line.
+
+`DEBUG=1` (assembler `-D debug=1`) builds `build/z100-…-debug.bin` with v0.1's
+debug check turned on: before every Z-machine instruction, z100 checks that
+the 8085 stack pointer is back where it started, and stops with
+`ERROR #xxxx` (the address of the check) if an opcode left it unbalanced.
+It is off by default. `make DEBUG=1 test` runs the tests against that build.
+z100's other error checks (bad story version, division by zero, Z-machine
+stack out of range, writes outside dynamic memory) are always on.
 
 Each test launches VirtualT (`/Applications/VirtualT.app`) with a private
 `$HOME` holding copies of your ROMs, RAM, REX flash and preferences, installs
@@ -370,6 +379,7 @@ Changes made in 2026, all in this repository:
 - buffered screen output that redraws only changed cells (`-D fastscreen=0` to leave out)
 - command history on ↑/↓ and word shortcuts on F1–F8 (`-D cmdkeys=0` to leave out)
 - transcripts (SCRIPT) to a text file in RAM (`-D transcript=0` to leave out)
+- v0.1's per-instruction stack check is now a build option, off by default (`DEBUG=1`)
 - the REX key reset that lets z100 run under VirtualT
 - REX v4.9+ directory layout as a build option (`REX=49`)
 - Python tools: the assembler, the packager (a port of `z100pkg.c`), the

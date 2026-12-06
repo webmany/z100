@@ -228,6 +228,14 @@ cmdkeys equ 1
 ; e.g. ZORK1.DO. Build with
 ; "-D transcript=0" to leave it out.
 transcript equ 1
+;Debug checks: v0.1's check, before
+; every instruction, that the 8085
+; stack pointer is back where it
+; started (shows ERROR #xxxx if not).
+; Off by default because it costs
+; time on every instruction; build
+; with "-D debug=1" to turn it on.
+debug equ 0
 
 ; ******* SYSTEM RAM LOCATIONS ****** ;
     if pc8201
@@ -821,21 +829,19 @@ stpcont:
     call zpush ; WORDS USED
     call zpush ; caller's zlp
     
-;TODO REMOVE THIS TEST CODE
-; TEST CODE
-; Check that stack ptr always the same
+    if debug
+;Check that stack ptr always the same
 ; at start of runloop.  We do this by
 ; expecting a specific value at *sp.
     lxi d, 0a535h
     push d
-; END TEST CODE
+    endif
 
 ;loop, executing z-machine operations
 runloop:
 
-;TODO REMOVE THIS TEST CODE
-; TEST CODE
-; Check that stack ptr always the same
+    if debug
+;Check that stack ptr always the same
 ; at start of runloop.  We do this by
 ; expecting a specific value at *sp.
     lxi d, 0a535h
@@ -845,7 +851,7 @@ runloop:
     mov a,h
     ora l
     cnz error
-; END TEST CODE
+    endif
 
     ;default opcount to 0
     xra a
