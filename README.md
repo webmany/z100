@@ -189,6 +189,33 @@ apart from the REX key fix below.
 make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.bin
 ```
 
+## Commands
+
+The game understands its own commands (`north`, `take lamp`, …). These ones
+also reach z100 itself:
+
+| Command | Does |
+|---|---|
+| `SAVE` | Asks `enter filename:` and saves the game to RAM as `NAME.CO`, replacing a save of the same name. |
+| `RESTORE` | Asks `enter filename:` and loads that save. |
+| `RESTART` | Starts the game again from the beginning. Command history is cleared; a transcript stays on. |
+| `SCRIPT` | Starts a transcript to a text file in RAM (see [Transcript](#transcript)). |
+| `UNSCRIPT` | Stops the transcript. |
+| `VERIFY` | Reports that the story file is good. z100 already checks the story's checksum each time the game starts (while the dots appear), and stops with `ERROR #xxxx` if the story in REX is damaged. |
+| `QUIT` | After the game asks you to confirm, returns to the menu. Any transcript is written out first. |
+
+**Save filenames** are 1 to 6 characters. The first must be a letter, and
+the rest letters or digits; lowercase becomes uppercase, and other keys are
+ignored. BKSP, DEL and ← erase. A save records the game's release, serial
+number and checksum, so a save from another game, or another release of
+this one, isn't loaded. If saving or loading fails (not enough RAM, no such file, an
+empty name), the game says so in its own words and play carries on. Saves
+are machine-language (`.CO`) files: they show in the menu and can be deleted
+with `KILL "NAME.CO"` in BASIC.
+
+Other commands such as `SCORE`, `BRIEF`, `VERBOSE`, `SUPERBRIEF` and
+`DIAGNOSE` belong to the game, so which ones work depends on the game.
+
 ## Keys
 
 While you type a command:
