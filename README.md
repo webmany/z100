@@ -5,6 +5,10 @@ game stored in a REX flash cartridge. Built on **z100 v0.1** by Clinton
 Reddekop (2015, GPL v3); the original is kept unmodified in
 `reference/z100v0.1-portable/`.
 
+To turn a game's `.DAT` file into REX blocks, run the packager window,
+`python3 tools/z100pkg_gui.py`. See [Putting a game into
+REX](#putting-a-game-dat-file-into-rex).
+
 ## How it works
 
 `tools/z100pkg.py` splits a story into up to five 32K REX blocks
@@ -20,6 +24,47 @@ are then read straight out of flash.
 Infocom's PC releases store each game as a `.DAT` file (`ZORK1.DAT`,
 `HITCHHIK.DAT`, …). It's the Z-code story file itself, the same thing other
 interpreters call `.z3` or `.zip`, so no conversion is needed.
+
+### The easy way: the packager window
+
+`tools/z100pkg_gui.py` does the checking and packaging (steps 1 and 2 under
+"From the command line") in one window, with no
+`make` and no command-line options to remember:
+
+```bash
+python3 tools/z100pkg_gui.py
+```
+
+(On Windows: `py tools\z100pkg_gui.py`, or double-click the file if `.py`
+files open with Python.)
+
+1. **Story file → Choose…** and pick the `.DAT` (or `.z3`). The window shows
+   its version, release and serial number, how many REX blocks it needs and
+   about how much free RAM it will want. A file z100 can't run (version 4 or
+   later, or too big) is explained in red, and Package stays off.
+2. **Game name** is filled in from the file name: up to 5 capitals or
+   digits. Change it if you like; it's what you'll see in REX Manager.
+3. **Interpreter**: pick the machine (Model 100 / Tandy 102 or NEC
+   PC-8201A), your REX version (v4.8 and older, which includes VirtualT,
+   or v4.9+), and whether you want the status line. The window assembles
+   the matching interpreter from `src/z100.asm` itself. If you copied the
+   tool somewhere without the source, use **Or use file** to choose an
+   interpreter `.bin` built elsewhere.
+4. **Output folder**: where the `.bx` files go (default `build/rex`).
+5. **Package**. It writes `NAME0.bx`, `NAME1.bx`, … and says what to do
+   next. If blocks with the same name are already in the folder, it asks
+   before replacing them and removes leftover extra blocks.
+
+Then load the blocks into REX: see [Loading and starting the
+game](#loading-and-starting-the-game).
+
+The window needs Python 3.7+ with Tk. The python.org installers for Windows
+and macOS include it. On Linux, install `python3-tk`. With Homebrew, install
+`python-tk@3.x` for your Python version. Apple's own `/usr/bin/python3`
+comes with an old Tk 8.5 that aborts on recent macOS, so use another Python
+there.
+
+### From the command line
 
 **1. Check the file.** z100 runs version 3 games only (Zork I–III,
 Hitchhiker's, Planetfall, Enchanter, Deadline and most of Infocom's other
@@ -50,25 +95,11 @@ or `STATUS=0` for no status line. Without `make`, the same thing is
 python3 tools/z100pkg.py ZORK1.DAT --interp build/z100-rex48.bin --name ZORK1 -o build/rex
 ```
 
-Or use the window: `python3 tools/z100pkg_gui.py` (`py tools\z100pkg_gui.py`
-on Windows). Choose the story file and it shows the version, how many blocks
-the story needs and how much free RAM it will want, and fills in the name.
-Pick the machine, REX version and status line, choose an output folder and
-press Package. It assembles the matching interpreter from `src/z100.asm`
-itself, so it doesn't need `make`. Away from this folder, point "Or use
-file" at an interpreter `.bin` built elsewhere. If blocks with the same
-name are already in the folder, it asks before replacing them, and removes
-leftover extra blocks from a longer story.
-
-The window needs Python with Tk. The python.org installers for Windows and
-macOS include it. On Linux, install `python3-tk`. With Homebrew, install
-`python-tk@3.x` for your Python version. Apple's own `/usr/bin/python3`
-comes with an old Tk 8.5 that aborts on recent macOS, so use another Python
-there.
-
 Repackaging overwrites the files, but delete any old `ZORK1*.bx` first if
 the new interpreter or story needs fewer blocks. Stale extra blocks would
-otherwise be left behind.
+otherwise be left behind. (The packager window does this for you.)
+
+### Loading and starting the game
 
 **3. Load the blocks into REX.** In REX Manager's ROM Group page, load every
 `NAME?.bx` file of the game into its own REX block. Each block takes one
