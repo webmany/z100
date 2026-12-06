@@ -265,8 +265,17 @@ statusline equ 1
 ; scrolled line. Build with
 ; "-D fastscreen=0" for direct output.
 fastscreen equ 1
+;Direct LCD drawing (Model 100 only;
+; see lcdrun): vflush sends each run
+; of changed characters straight to
+; the LCD controllers instead of one
+; ROM plot call per character. Build
+; with "-D fastlcd=0" to use the ROM.
+fastlcd equ 1
 ;both draw through the ROM plot routine
 useplot equ (fastscreen + statusline)
+;the Model 100 LCD routine is in use
+uselcd equ (fastlcd & fastscreen & (1 - pc8201 - t200))
 ;Command keys while typing a command
 ; (see getline): up/down arrows step
 ; through earlier commands, function
@@ -6975,6 +6984,47 @@ vfcol:
     ldax d
     cmp m
     jz vfsame
+    if uselcd
+    ;a run of changed cells: copy it
+    ; into lcdbuf, then draw it at once
+    xchg
+    shld lrsrc ;run's first char
+    xchg
+    mov a,b
+    sta lrcol ;run's first column
+vfrun:
+    ldax d
+    mov m,a
+    inx d
+    inx h
+    inr b
+    mov a,b
+    cpi 41
+    jnc vfrend
+    ldax d
+    cmp m
+    jnz vfrun
+vfrend:
+    push b
+    push d
+    push h
+    lda lrcol
+    mov h,a ;column
+    mov a,b
+    sub h
+    mov b,a ;count
+    mov l,c ;row
+    xchg
+    lhld lrsrc
+    xchg ;de -> chars
+    call lcdrun
+    pop h
+    pop d
+    pop b
+    mov a,b
+    cpi 41
+    jnc vfnrow
+    else
     push h
     push d
     push b
@@ -6986,6 +7036,7 @@ vfcol:
     pop b
     pop d
     pop h
+    endif
 vfsame:
     inx h
     inx d
@@ -6993,6 +7044,7 @@ vfsame:
     mov a,b
     cpi 41
     jc vfcol
+vfnrow:
     inr c
     mov a,c
     cpi (scrrows+1)
@@ -7042,6 +7094,199 @@ lcdrow:
     lxi d,lcdbuf
     dad d
     pop d
+    ret
+    endif
+
+    if uselcd
+;draws a run of characters straight to
+; the Model 100's LCD, as the ROM's plot
+; does (73EEh) but selecting each LCD
+; controller and setting its address
+; once per run instead of per char:
+; 240x64 pixels in 10 controllers, 5
+; across (50 pixel columns each) for
+; rows 1-4 and 5 for rows 5-8; each
+; controller has 4 pages of 8 pixel
+; rows. Glyphs come from the ROM font
+; (7711h, 5 bytes + a blank column;
+; 76B1h, 6 bytes, for codes 80h up)
+; through glyph. Doesn't touch lcdbuf.
+;inpars: l = row (1-8), h = column
+; (1-40), b = count (1-40), de ->
+; chars
+;MODIFIES ALL REGS
+lcdrun:
+    di
+    mvi a,1dh ;mask RST 7.5 and 5.5
+    sim       ; (cursor blink) as
+    ei        ; the ROM does
+    mov a,l
+    dcr a
+    mov l,a ;row - 1
+    ani 3
+    rrc
+    rrc
+    sta lcdpg ;page, in bits 7-6
+    mov a,l
+    ani 4
+    jz lrtop
+    mvi a,5 ;rows 5-8: controllers 5-9
+lrtop:
+    sta lcdcb
+    mov a,h
+    dcr a
+    mov l,a
+    add a
+    add l
+    add a ;(column - 1) * 6
+    mvi h,0
+lrdiv:
+    cpi 50
+    jc lrdivd
+    sui 50
+    inr h
+    jmp lrdiv
+lrdivd:
+    sta lcdy ;pixel column in it
+    mov a,h
+    sta lcdc ;controller across (0-4)
+    call lcdsel
+lrchar:
+    ldax d
+    inx d
+    push d
+    push b
+    lxi d,7710h
+    sui 20h
+    jz lrfont ;space
+    inx d
+    cpi 60h
+    jc lrfont
+    lxi d,76b1h ;6-byte glyphs
+lrfont:
+    push psw ;carry: 5-byte glyph
+    mov l,a
+    mvi h,0
+    mov b,h
+    mov c,l
+    dad h
+    dad h
+    dad b ;*5
+    pop psw
+    push psw
+    jc lr5
+    dad b ;*6
+lr5:
+    dad d ;hl -> glyph in the ROM
+    call glyph
+    pop psw
+    jnc lr6
+    xra a
+    sta (lcdgl + 5) ;blank 6th column
+lr6:
+    lxi h,lcdgl
+    mvi b,6
+lrbyte:
+    mov a,m
+    call lcdout
+    inx h
+    dcr b
+    jnz lrbyte
+    pop b
+    pop d
+    dcr b
+    jnz lrchar
+    ;finish as the ROM does: all
+    ; controllers get command 3Eh
+    mvi c,3
+lrwait:
+    dcr c
+    jnz lrwait
+    mvi a,0ffh
+    out 0b9h
+    in 0bah
+    ori 3
+    out 0bah
+    mvi a,3eh
+    out 0feh
+    mvi a,09h
+    sim
+    ret
+
+;writes one byte of pixels, moving to
+; the next controller at its edge
+;inpar: a = byte
+;PRESERVES all but a
+lcdout:
+    push psw
+    lda lcdy
+    cpi 50
+    jc lcdo2
+    lda lcdc
+    inr a
+    sta lcdc
+    xra a
+    sta lcdy
+    call lcdsel
+lcdo2:
+    in 0feh ;wait while busy
+    ral
+    jc lcdo2
+    pop psw
+    out 0ffh
+    lda lcdy
+    inr a
+    sta lcdy
+    ret
+
+;selects controller lcdcb + lcdc and
+; sets its address to lcdpg + lcdy
+;PRESERVES all but a
+lcdsel:
+    push b
+    lda lcdcb
+    mov b,a
+    lda lcdc
+    add b ;controller 0-9
+    cpi 8
+    jnc lcds8 ;8 or 9: port BAh
+    mov c,a
+    mvi b,1
+lcds1:
+    mov a,c
+    ora a
+    jz lcds2
+    dcr c
+    mov a,b
+    add a
+    mov b,a
+    jmp lcds1
+lcds2:
+    mov a,b
+    out 0b9h ;one bit per controller
+    in 0bah
+    ani 0fch
+    out 0bah
+    jmp lcds4
+lcds8:
+    sui 7 ;1 or 2
+    mov b,a
+    xra a
+    out 0b9h
+    in 0bah
+    ani 0fch
+    ora b
+    out 0bah
+lcds4:
+    in 0feh ;wait while busy
+    ral
+    jc lcds4
+    lda lcdpg
+    mov b,a
+    lda lcdy
+    ora b
+    out 0feh ;page and column
+    pop b
     ret
     endif
 
@@ -8773,6 +9018,40 @@ xxxmysrcdo:
     ret
     endif
 
+    if uselcd
+;copies a 6-byte glyph from the main
+; ROM's font (for lcdrun)
+;inpar: hl -> glyph in the ROM
+;outpar: glyph in lcdgl
+;PRESERVES b, c
+xxxglyph:
+    call manrom
+    lxi d,lcdgl
+    mov a,m
+    stax d
+    inx h
+    inx d
+    mov a,m
+    stax d
+    inx h
+    inx d
+    mov a,m
+    stax d
+    inx h
+    inx d
+    mov a,m
+    stax d
+    inx h
+    inx d
+    mov a,m
+    stax d
+    inx h
+    inx d
+    mov a,m
+    stax d
+    jmp optrom
+    endif
+
     if useplot
 ;plots one character cell through the
 ; ROM (used by vflush and sdshow)
@@ -9167,9 +9446,16 @@ jtab3 equ jtab2
     if transcript
 mysrcdo equ jtab3
     dw (xxxmysrcdo - ramfuncsromcopystart)
-jtabend equ (mysrcdo + 3)
+jtab4 equ (mysrcdo + 3)
     else
-jtabend equ jtab3
+jtab4 equ jtab3
+    endif
+    if uselcd
+glyph equ jtab4
+    dw (xxxglyph - ramfuncsromcopystart)
+jtabend equ (glyph + 3)
+    else
+jtabend equ jtab4
     endif
 ; end address of jump table in rom:
 offsettableend:
@@ -9340,9 +9626,21 @@ zinit2 equ (tlen + 1)
     else
 zinit2 equ zinit4
     endif
+    if uselcd
+lrsrc equ zinit2 ;vflush: run's chars
+lrcol equ (lrsrc + 2) ;and 1st column
+lcdpg equ (lrcol + 1) ;lcdrun: page bits
+lcdcb equ (lcdpg + 1) ;first controller
+lcdc equ (lcdcb + 1) ;controller across
+lcdy equ (lcdc + 1) ;pixel column in it
+lcdgl equ (lcdy + 1) ;glyph, 6 bytes
+zinit5 equ (lcdgl + 6)
+    else
+zinit5 equ zinit2
+    endif
 ;END of memory to be zeroed on
 ; (re)start
-zeroinitmemend equ zinit2
+zeroinitmemend equ zinit5
 ; end address of the portion of altlcd
 ;  that we've used:
 ; (kept as in v0.1; the variables here

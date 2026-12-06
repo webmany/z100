@@ -230,6 +230,14 @@ apart from the REX key fix below.
 make STATUS=0 GAME=zork1.z3 NAME=ZORK1 game   # uses build/z100-rex48-nostatus.bin
 ```
 
+On the Model 100 and Tandy 102, z100 also draws the changed text cells
+itself, writing font bytes straight to the LCD controllers instead of
+calling the ROM's plot routine for each character. In VirtualT this makes
+the eight Zork moves about 13% faster (24 s to 21 s). It draws the same
+pixels as the ROM but has only been tested in emulation; `-D fastlcd=0`
+goes back to the ROM routine. The PC-8201A and Tandy 200 builds always use
+the ROM.
+
 ## Commands
 
 The game understands its own commands (`north`, `take lamp`, …). These ones
@@ -450,6 +458,7 @@ Changes made in 2026, all in this repository:
 - NEC PC-8201A port (`MODEL=8201`)
 - Tandy 200 port (`MODEL=200`)
 - buffered screen output that redraws only changed cells (`-D fastscreen=0` to leave out)
+- direct LCD drawing on the Model 100 (`-D fastlcd=0` to leave out)
 - command history on ↑/↓ and word shortcuts on F1–F8 (`-D cmdkeys=0` to leave out)
 - transcripts (SCRIPT) to a text file in RAM (`-D transcript=0` to leave out)
 - v0.1's per-instruction stack check is now a build option, off by default (`DEBUG=1`)
