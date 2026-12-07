@@ -1,0 +1,8 @@
+{
+  "name": "far side: Z100.CO self test from a story file (file mode, Seek)",
+  "tpdd": {"co": "../build/Z100.CO", "files": "../build/disks/files"},
+  "more": " ",
+  "status_line": true,
+  "expect": "far_side.expected",
+  "timeout": 300
+}

@@ -242,6 +242,17 @@ romlocklbl equ 4235h;ESC T lock label
 romerafnk equ 428ah ;ERAFNK
 romclrflk equ 5a79h ;CLRFLK
 romplot equ 4566h   ;c at col h, row l
+;RS-232 (main ROM, Model 100/102)
+inzcom equ 6ea6h ;init: H=baud, L=8N1
+                 ; bits, carry = RS232
+clscom equ 6ecbh ;close
+rcvx equ 6d6dh   ;a = chars waiting, z
+rv232c equ 6d7eh ;a = next char
+sd232c equ 6e32h ;send a
+xonflg equ 0ff42h;XON/XOFF on (nonzero)
+rxmask equ 0ff8dh;received bytes are
+                 ; ANDed with this
+maxram equ 0f5f0h;top of user RAM
     endif
 
 ; **** REX SYSTEM BLOCK ADDRESSES *** ;
@@ -298,6 +309,20 @@ transcript equ 1
 ; time on every instruction; build
 ; with "-D debug=1" to turn it on.
 debug equ 0
+;TPDD build ("-D tpdd=1", Model 100
+; and Tandy 102 only): z100 runs from
+; RAM as Z100.CO at coorg, with no REX,
+; and reads the story from a TPDD1 or
+; TPDD2 story disk made by
+; tools/z100disk.py (see tpinit). The
+; .CO is built by tools/z100co.py,
+; which sets coorg so the code ends at
+; MAXRAM.
+tpdd equ 0
+coorg equ 0c000h
+    if (tpdd & (pc8201 + t200))
+    error the TPDD build is for the Model 100 only
+    endif
 
 ; ******* SYSTEM RAM LOCATIONS ****** ;
     if pc8201
@@ -395,6 +420,12 @@ tbufsize equ 250
 
     .list
     .aseg
+    if tpdd
+    org coorg
+;BASIC "CALL coorg" starts here
+coentry:
+    jmp cosetup
+    else
     org 0
     
 reset:
@@ -536,6 +567,7 @@ verbrt:
     ei
     pop h
     ret
+    endif
 
 ;simple copy routine
 ;copy bc bytes from *hl to *de
@@ -550,6 +582,13 @@ memcopy:
     jnz memcopy
     ret
 
+    if tpdd
+;setup for Z100.CO: no drive found yet
+cosetup:
+    xra a
+    sta tptype
+    jmp setup2
+    else
 ;setup routine - from reset
 ; get here using BASIC CALL 63012
 ;interrupts are disabled
@@ -568,6 +607,7 @@ setup:
     cpi '0'
     jnz exit2
     jmp setup2
+    endif
 
 
 ; ************** NOTE *************** ;
@@ -578,7 +618,9 @@ setup:
 ; only in the first REX block, except ;
 ; as noted otherwise.                 ;
 
+    if (1 - tpdd)
     org 256
+    endif
 
 waits: db 'One moment please...'
 waitsend:
@@ -592,11 +634,37 @@ setup2:
     endif
     ;jump here to restart game
 restart:
+    if tpdd
+    ;temporary stack, and a page buffer
+    ; above it, in free memory
+    lhld frespc
+    lxi d,stksize
+    dad d
+    sphl
+    shld tpbuf
+    ;first start: find the drive and
+    ; read the story disk's header
+    lda tptype
+    ana a
+    cz tpinit
+    ;story page 0 (slot 1)
+    lhld tpbuf
+    xchg
+    lxi h,1
+    call tpread
+    ;keep the header (roimg) for save
+    ; and restore
+    lhld tpbuf
+    lxi d,roimg
+    lxi b,32
+    call memcopy
+    else
 ;;    ;temporary stack for startup
     lxi sp,tmpstackend
+    endif
+    lxi h,(roimg+0eh);statbase in hdr
     ;get size of game image dynamic mem
     ;note big-endian
-    lxi h,(roimg+0eh);statbase in hdr
     mov d,m
     inx h
     mov e,m
@@ -619,10 +687,16 @@ restart:
     ;set up ram pointers
     lhld strspc
     xchg
+    if tpdd
+    ;the code is already in RAM
+    lxi h,ramfuncsromcopystart
+    shld ramfuncs
+    else
     lxi h,ramfuncssize
     call sub16
     shld ramfuncs
     xchg
+    endif
     if fastscreen
     lxi h,scrsize
     call sub16
@@ -666,12 +740,14 @@ restart:
     lhld dynbase
     dcx h ;stack grows down from here
     sphl
+    if (1 - tpdd)
     ;copy ram functions into ram
     lhld ramfuncs ;dst
     xchg
     lxi h,ramfuncsromcopystart ;src
     lxi b,ramfuncssize
     call memcopy
+    endif
     ;
     ;set up jump table for ram funcs
     lxi b,rfjmpt ;dst
@@ -703,6 +779,10 @@ jumptablesetuploop:
     lxi d,offsettableend
     call cmp16
     jnz jumptablesetuploop
+    if tpdd
+    ;story page cache below the stack
+    call csetup
+    endif
 ;;    ;
 ;;    ;use local stack
 ;;    lhld dynbase
@@ -754,8 +834,12 @@ dozero:
     call zgtblw
     cpi 3
     cnz error
+    if (1 - tpdd)
     ; verify file checksum if any
+    ; (the TPDD build would read the
+    ; whole disk: it skips this)
     call verify
+    endif
     mvi a,'.'
     call safelcd
     
@@ -2114,7 +2198,11 @@ savegame:
     shld svrdnext
     
     ;set up for readgam
+    if tpdd
+    lxi h,0 ;story address
+    else
     lxi h,2f00h ;start of game image
+    endif
     shld rgnext
     
     ;do first pass
@@ -2127,6 +2215,20 @@ savegame:
     ; (dynbase - stksize) >=
     ;              frespc + svwnext + 6
     ; (+ 6 is for CO file header)
+    if tpdd
+    ;the page cache gives up pages
+    ; for it if it has to
+    lhld frespc
+    xchg
+    lhld svwnext
+    dad d
+    jc sgfail
+    lxi d,6
+    dad d
+    jc sgfail
+    call cneed
+    jc sgfail
+    else
     lhld dynbase
     xchg
     lxi h,stksize
@@ -2140,6 +2242,7 @@ savegame:
     pop d
     call cmp16
     jc sgfail
+    endif
     
     ;get filename
     if fastscreen
@@ -2252,7 +2355,11 @@ sgcpfn:
     shld svrdnext
     
     ;set up for readgam
+    if tpdd
+    lxi h,0 ;story address
+    else
     lxi h,2f00h ;start of game image
+    endif
     shld rgnext
     
     ;do second pass
@@ -2356,12 +2463,32 @@ svreaddynend:
 ;inpars: none
 ;outpar: a is the read byte
 readgam:
+    if tpdd
+    push b
+    push d
+    push h
+    lhld rgnext
+    push h
+    xchg
+    mvi c,0
+    mvi b,1
+    lxi h,tpbyte
+    call tzget
+    pop h
+    inx h
+    shld rgnext
+    lda tpbyte
+    pop h
+    pop d
+    pop b
+    else
     push h
     lhld rgnext
     mov a,m
     inx h
     shld rgnext
     pop h
+    endif
     ret
     
 ;helper for savegame
@@ -3070,7 +3197,11 @@ restoregame:
     shld rswrend
     
     ;set up for readgam
+    if tpdd
+    lxi h,0 ;story address
+    else
     lxi h,2f00h ;start of game image
+    endif
     shld rgnext
     
     ;do first pass
@@ -3104,7 +3235,11 @@ rgpass1ok:
     shld rswrend
     
     ;set up for readgam
+    if tpdd
+    lxi h,0 ;story address
+    else
     lxi h,2f00h ;start of game image
+    endif
     shld rgnext
     
     ;do second pass
@@ -3987,6 +4122,7 @@ rsfail:
 ;;}
 
 
+    if (1 - tpdd)
 ;verifies the game image checksum
 ;(only returns if successful)
 ;sum of bytes from 40h to end of image
@@ -4117,6 +4253,7 @@ t32ge:
     call putl
     pop b
     ret
+    endif
 
 
 ;reads and parses a command from the
@@ -6245,6 +6382,12 @@ troom:
     dad b
     jc trno
     xchg ;de = new end of free space
+    if tpdd
+    ;(the stack is above the cache)
+    xchg
+    call cneed
+    jc trno
+    else
     lhld dynbase
     lxi b,stksize
     mov a,l
@@ -6272,6 +6415,7 @@ troom:
     mov a,h
     sbb d
     jc trno
+    endif
     pop h
     pop d
     pop b
@@ -8544,6 +8688,12 @@ zgtlp2:
     inx d
     inx h
     jmp zgtlp2
+    if tpdd
+gtup64:
+gtlw64:
+    pop h
+    jmp tzget
+    else
 gtup64:
     ;read from upper 64k of game rom
     mvi h,2 ;rexblock[h] REX block num
@@ -8611,6 +8761,7 @@ blkfnd:
     pop h   ;dst adx
     ;b still has #bytes to get
     jmp zgtabl
+    endif
 
 ;puts array of bytes to z-machine mem
 ;put is always to lower 64k of zmem
@@ -8696,12 +8847,1063 @@ putl:
     pop h
     ret
 
+    if tpdd
+; ************ TPDD DISK ************ ;
+; Z100.CO reads the story from the   ;
+; drive on the RS-232 port (19200     ;
+; baud, 8N1, no XON/XOFF), one of:    ;
+; * file mode (tptype 3): the first   ;
+;  .Z3 file, read with Seek (09h) and ;
+;  Read; for TPDD servers that can    ;
+;  seek (not a real TPDD)             ;
+; * a story disk from z100disk.py:    ;
+;  256-byte slots, 5 per 1280-byte    ;
+;  sector; slot 0 is a header, slot   ;
+;  p+1 is story page p.               ;
+;  TPDD1 (tptype 1): FDC mode "R"     ;
+;  reads of 256-byte logical sectors. ;
+;  TPDD2 (tptype 2): sector loads     ;
+;  into the drive's cache (30h) and   ;
+;  128-byte cache reads (32h).        ;
+; *********************************** ;
+cmax equ 100 ;most cache slots
+
+;ends z100 (also after errors): puts a
+; TPDD1 back in operation mode, closes
+; the port, goes to the menu
+exit:
+    call tpclose
+    di
+    jmp 0
+
+tpclose:
+    lda tptype
+    cpi 1
+    jnz tpcl1
+    call tpm1
+    jmp tpcl2
+tpcl1:
+    cpi 3
+    cz tpfcls
+tpcl2:
+    lxi h,2000
+    call sdrain
+    jmp clscom
+
+;sends "M1" CR: a TPDD1 in FDC mode
+; goes back to operation mode (a drive
+; in operation mode ignores it)
+tpm1:
+    mvi a,'M'
+    call sd232c
+    mvi a,'1'
+    call sd232c
+    mvi a,13
+    jmp sd232c
+
+;discards received bytes for a while
+; (hl loops, about 40 us each)
+;PRESERVES bc, de
+sdrain:
+    ei
+    call rcvx
+    cnz rv232c
+    dcx h
+    mov a,h
+    ora l
+    jnz sdrain
+    ret
+
+;waits for a byte, about 5 s
+;Replies are received with interrupts
+; off, polling the UART: its data
+; ready line is RST 6.5, pending in
+; RIM bit 5, and the byte is read from
+; port C8h. (The ROM's interrupt-driven
+; queue holds only 64 bytes, and its
+; interrupt handlers are slow.) Bytes
+; already queued come first. Whoever
+; started a receive turns interrupts
+; back on (ei) when the reply is done.
+;outpar: a, carry set on timeout
+;PRESERVES bc, de, hl
+sget:
+    push b
+    mvi b,5
+    jmp sgw0
+;the same with about 1 s
+sgetq:
+    push b
+    mvi b,1
+sgw0:
+    push h
+    di
+    lxi h,0ff86h ;ROM queue count
+    mov a,m
+    ora a
+    jnz sgq
+    lxi h,0
+sgwl:
+    rim
+    ani 20h
+    jnz sgu
+    dcx h
+    mov a,h
+    ora l
+    jnz sgwl
+    dcr b
+    jnz sgwl
+    pop h
+    pop b
+    stc
+    ret
+sgu:
+    in 0c8h
+sgok:
+    pop h
+    pop b
+    ora a ;clear carry
+    ret
+sgq:
+    ;take the oldest queued byte
+    dcr m
+    inx h
+    mov a,m ;read index (FF87h)
+    mov c,a
+    inr a
+    ani 3fh
+    mov m,a
+    lxi h,0ff46h
+    mvi b,0
+    dad b
+    mov a,m
+    jmp sgok
+
+;receives b bytes into hl
+srecv:
+    call sget
+    jc tpnod
+    mov m,a
+    inx h
+    dcr b
+    jnz srecv
+    ret
+
+;receives an operation-mode reply into
+; hl: cmd, len, len bytes, checksum
+rpkt:
+    push h
+    mvi b,2
+    call srecv
+    pop h
+    inx h
+    mov b,m
+    inx h
+    inr b
+    jmp srecv
+
+;sends an operation-mode packet: "ZZ",
+; cmd, len and len bytes from hl, and
+; the checksum (sum inverted)
+spkt:
+    mvi a,'Z'
+    call sd232c
+    call sd232c
+    mvi c,0
+    inx h
+    mov b,m
+    dcx h
+    inr b
+    inr b
+spklp:
+    mov a,m
+    add c
+    mov c,a
+    mov a,m
+    call sd232c
+    inx h
+    dcr b
+    jnz spklp
+    mov a,c
+    cma
+    jmp sd232c
+
+;sends a (0-99) in decimal
+sddec:
+    push b
+    mvi b,('0' - 1)
+sddt:
+    inr b
+    sui 10
+    jnc sddt
+    adi ('0' + 10)
+    mov c,a
+    mov a,b
+    cpi '0'
+    cnz sd232c
+    mov a,c
+    call sd232c
+    pop b
+    ret
+
+;finds the drive and reads the story
+; disk's header (on the first start)
+tpinit:
+    xra a
+    sta tpnosk
+    sta tptry
+    lxi h,091ch ;19200 baud, 8N1
+    stc         ;RS-232, not modem
+    call inzcom
+    xra a
+    sta xonflg  ;binary data
+    call tpm1
+    lxi h,5000
+    call sdrain
+    ;a .Z3 file on a drive that seeks
+    call tpfile
+    rnc
+    ;a TPDD2 answers a version request
+    lxi h,tpver
+    call spkt
+    call sgetq
+    jc tpis1
+    cpi 14h
+    jnz tpnod
+    lxi h,tpkt
+    mvi b,1
+    call srecv
+    lda tpkt    ;length
+    inr a       ;and checksum
+    mov b,a
+tpvlp:
+    call sget
+    jc tpnod
+    dcr b
+    jnz tpvlp
+    mvi a,0ffh
+    sta tprec
+    mvi a,2
+    jmp tphdr
+tpis1:
+    ;no answer: a TPDD1, to FDC mode
+    lxi h,tpfdc
+    call spkt
+    lxi h,5000
+    call sdrain
+    mvi a,1
+tphdr:
+    sta tptype
+    ;slot 0: the disk's header
+    lhld tpbuf
+    xchg
+    lxi h,0
+    call tpread
+    lhld tpbuf
+    lxi d,tpmagic
+    mvi b,8
+tpmlp:
+    ldax d
+    cmp m
+    jnz tpnotz
+    inx d
+    inx h
+    dcr b
+    jnz tpmlp
+    lxi d,tpname
+    lxi b,5
+    call memcopy
+    mov a,m ;format version
+    cpi 1
+    jnz tpnotz
+    inx h
+    mov d,m ;story pages (big-endian)
+    inx h
+    mov e,m
+    xchg
+    shld tpnpg
+    xra a
+    sta tpnosk
+    ei
+    ret
+tpmagic: db 'Z100TPDD'
+tpver: db 23h,0 ;TPDD2: version
+tpfdc: db 08h,0 ;TPDD1: FDC mode
+
+;reads 256-byte slot hl into de,
+; trying 4 times
+;MAY DESTROY ALL REGS
+tpread:
+    shld tpslot
+    xchg
+    shld tpdst
+    mvi a,4
+    sta tptry
+tpretry:
+    lxi h,0
+    dad sp
+    shld tpsp
+    lhld tpdst
+    xchg
+    lhld tpslot
+    call tprd1
+    ei
+    xra a
+    sta tptry ;errors now end z100
+    ret
+tprd1:
+    lda tptype
+    cpi 3
+    jz tpfrd
+    push d
+    ;b = sector (slot/5), c = slot mod 5
+    mvi b,0ffh
+    lxi d,-5
+tprdv:
+    inr b
+    dad d
+    jc tprdv
+    mov a,l
+    adi 5
+    mov c,a
+    lda tptype
+    cpi 2
+    jz tp2rd
+    ;TPDD1: "R b,c+1" CR
+    mvi a,'R'
+    call sd232c
+    mov a,b
+    call sddec
+    mvi a,','
+    call sd232c
+    mov a,c
+    inr a
+    call sddec
+    mvi a,13
+    call sd232c
+    ;result "EEPPLLLL": no error, 256
+    ; byte logical sectors
+    lxi h,tpkt
+    mvi b,8
+    call srecv
+    lxi h,tpkt
+    lxi d,tp1ok
+    mvi b,8
+tp1chk:
+    ldax d
+    cpi '?'
+    jz tp1nx
+    cmp m
+    jnz tpderr
+tp1nx:
+    inx d
+    inx h
+    dcr b
+    jnz tp1chk
+    ;CR: send the data
+    mvi a,13
+    call sd232c
+    pop h
+    mvi b,0
+    jmp srecv
+tp1ok: db '00??0100'
+
+tp2rd:
+    ;TPDD2: record b (track b/2, sector
+    ; b and 1) into the drive's cache
+    lda tprec
+    cmp b
+    jz tp2c
+    mvi a,0ffh
+    sta tprec
+    lxi h,tpkt
+    mvi m,30h ;cache load
+    inx h
+    mvi m,5
+    inx h
+    mvi m,0 ;disk to cache
+    inx h
+    mvi m,0 ;track (high)
+    inx h
+    mov a,b
+    ora a
+    rar
+    mov m,a ;track
+    inx h
+    mvi m,0 ;side
+    inx h
+    mov a,b
+    ani 1
+    mov m,a ;sector
+    push b
+    lxi h,tpkt
+    call spkt
+    lxi h,tpkt
+    mvi b,4
+    call srecv
+    pop b
+    lda tpkt
+    cpi 38h
+    jnz tpderr
+    lda (tpkt + 2)
+    ora a
+    jnz tpderr
+    mov a,b
+    sta tprec
+tp2c:
+    pop d
+    xra a
+    call tp2frg
+    mvi a,80h
+;reads 128 bytes of the drive's cache
+; at offset c*256+a into de
+tp2frg:
+    lxi h,tpkt
+    mvi m,32h ;cache read
+    inx h
+    mvi m,4
+    inx h
+    mvi m,0 ;cache
+    inx h
+    mov m,c
+    inx h
+    mov m,a
+    inx h
+    mvi m,80h ;128 bytes
+    push b
+    lxi h,tpkt
+    call spkt
+    lxi h,tpkt
+    mvi b,5
+    call srecv
+    lda tpkt
+    cpi 39h
+    jnz tpderr
+    xchg
+    mvi b,128
+    call srecv
+    xchg
+    call sget ;checksum
+    pop b
+    ret
+
+;file mode. tpbuf holds: replies at
+; +0, the Dir packet at +144 (name at
+; +146), page 0 at +256
+;tries file mode: finds the first .Z3
+; file, opens it, checks that Seek
+; works (offset 64 read two ways)
+;outpar: carry set if it can't be used
+tpfile:
+    ;blank name: find first (1), next (2)
+    lhld tpbuf
+    lxi d,146
+    dad d
+    mvi b,24
+tpfbl:
+    mvi m,' '
+    inx h
+    dcr b
+    jnz tpfbl
+    mvi c,1
+tpflp:
+    call tpdir
+    lhld tpbuf
+    mov a,m
+    cpi 11h
+    jnz tpfno ;error reply: no files
+    inx h
+    inx h
+    mov a,m
+    cpi '!'
+    jc tpfno  ;blank: end of the list
+    push h
+    lxi d,6
+    dad d
+    mov a,m
+    cpi '.'
+    jnz tpfnx
+    inx h
+    mov a,m
+    ani 0dfh
+    cpi 'Z'
+    jnz tpfnx
+    inx h
+    mov a,m
+    cpi '3'
+tpfnx:
+    pop h
+    mvi c,2
+    jnz tpflp
+    ;found: its name into the packet, 5
+    ; chars as the game's name
+    push h
+    lxi d,tpname
+    lxi b,5
+    call memcopy
+    pop h
+    xchg
+    lhld tpbuf
+    lxi b,146
+    dad b
+    xchg
+    lxi b,24
+    call memcopy
+    ;reference it, open it to read
+    mvi c,0
+    call tpdir
+    lhld tpbuf
+    mov a,m
+    cpi 11h
+    jnz tpfno
+    lxi h,tpopen
+    call spkt
+    lhld tpbuf
+    call rpkt
+    lhld tpbuf
+    inx h
+    inx h
+    mov a,m
+    ora a
+    jnz tpfno
+    ;page 0 at +256 (offsets 0-255)
+    mvi a,3
+    sta tptype
+    lhld tpbuf
+    inr h
+    xchg
+    lxi h,0
+    mvi a,0
+    call tpfsk
+    jc tpfbad
+    call tpf128
+    ;offset 64 again, compare 64 bytes
+    lxi h,0
+    mvi a,64
+    call tpfsk
+    jc tpfbad
+    lhld tpbuf
+    lxi d,128
+    dad d
+    xchg
+    call tpf128
+    lhld tpbuf
+    lxi d,128
+    dad d
+    xchg
+    lhld tpbuf
+    lxi b,(256 + 64)
+    dad b
+    mvi b,64
+tpfcmp:
+    ldax d
+    cmp m
+    jnz tpfbad
+    inx d
+    inx h
+    dcr b
+    jnz tpfcmp
+    lxi h,512 ;story pages: the most
+    shld tpnpg
+    ei
+    ora a
+    ret
+tpfbad:
+    ;it can't seek: close it
+    mvi a,1
+    sta tpnosk
+    call tpfcls
+tpfno:
+    ei
+    xra a
+    sta tptype
+    stc
+    ret
+tpopen: db 01h,1,3 ;open to read
+
+;Dir request, search form c, name at
+; tpbuf+146; reply at tpbuf
+tpdir:
+    lhld tpbuf
+    lxi d,144
+    dad d
+    mvi m,00h ;Dir
+    inx h
+    mvi m,26
+    lxi d,25
+    dad d
+    mvi m,'F'
+    inx h
+    mov m,c
+    lhld tpbuf
+    lxi d,144
+    dad d
+    call spkt
+    lhld tpbuf
+    jmp rpkt
+
+;closes the file (reply not needed)
+tpfcls:
+    lxi h,tpclsp
+    call spkt
+    lxi h,10000
+    jmp sdrain
+tpclsp: db 02h,0
+
+;seeks to offset hl*256+a
+;outpar: carry set if the drive says
+; no or doesn't answer
+;PRESERVES de
+tpfsk:
+    push d
+    xchg
+    lxi h,tpkt
+    mvi m,09h ;Seek
+    inx h
+    mvi m,5
+    inx h
+    mvi m,1 ;from the start
+    inx h
+    mov m,a ;offset, low byte first
+    inx h
+    mov m,e
+    inx h
+    mov m,d
+    inx h
+    mvi m,0
+    lxi h,tpkt
+    call spkt
+    ;reply 12 01 00 cs (a drive that
+    ; doesn't know Seek may not answer)
+    lxi h,tpkt
+    mvi b,4
+tpfsr:
+    call sgetq
+    jc tpfse
+    mov m,a
+    inx h
+    dcr b
+    jnz tpfsr
+    lda tpkt
+    cpi 12h
+    jnz tpfse
+    lda (tpkt + 2)
+    ora a
+    jnz tpfse
+    pop d
+    ret
+tpfse:
+    pop d
+    stc
+    ret
+
+;reads the next 128 bytes into de
+; (zeros past the end of the file)
+tpf128:
+    lxi h,tpkt
+    mvi m,03h ;Read
+    inx h
+    mvi m,0
+    dcx h
+    call spkt
+    lxi h,tpkt
+    mvi b,2
+    call srecv
+    lda tpkt
+    cpi 10h
+    mvi c,0
+    jnz tpfeof ;error reply: end of file
+    lda (tpkt + 1)
+    mov c,a ;bytes sent
+    ora a
+    jz tpfcs
+    mov b,a
+    xchg
+    call srecv
+    xchg
+tpfcs:
+    call sget ;checksum
+    jmp tpfz
+tpfeof:
+    ;rest of the error reply
+    lxi h,tpkt
+    mvi b,2
+    call srecv
+tpfz:
+    ;zeros for the rest of the 128
+    mvi a,128
+    sub c
+    rz
+    jc tpderr
+    mov b,a
+    xra a
+tpfzl:
+    stax d
+    inx d
+    dcr b
+    jnz tpfzl
+    ret
+
+;file mode: slot hl (page hl-1) to de
+tpfrd:
+    dcx h
+    xra a
+    push d
+    call tpfsk
+    pop d
+    jc tpderr
+    call tpf128
+    jmp tpf128
+
+;disk errors: in tpread, try again
+; (from the top, at tpread's stack
+; level); else message, key, menu
+tpnod:
+    lxi h,tpmnod
+    jmp tpfl
+tpderr:
+    lxi h,tpmerr
+tpfl:
+    lda tptry
+    ora a
+    jz tperr
+    dcr a
+    sta tptry
+    jz tperr
+    lhld tpsp
+    sphl
+    ;let the drive finish, forget the
+    ; TPDD2 cache
+    lxi h,25000
+    call sdrain
+    mvi a,0ffh
+    sta tprec
+    lda tptype
+    cpi 1
+    jnz tpretry
+    ;TPDD1: a CR ends a waiting read
+    ; with its data or an error result
+    mvi a,13
+    call sd232c
+    lxi h,25000
+    call sdrain
+    jmp tpretry
+tpnotz:
+    lxi h,tpmnot
+    jmp tperr
+cnomem:
+    lxi h,tpmmem
+tperr:
+    ei
+    xra a
+    sta tptry
+    lda tpnosk
+    ora a
+    jz tperr2
+    lxi h,tpmsk
+tperr2:
+    push h
+    mvi a,13
+    call lcd
+    mvi a,10
+    call lcd
+    pop h
+tperlp:
+    mov a,m
+    ora a
+    jz tperw
+    cpi 10
+    cz tpcr
+    call lcd
+    inx h
+    jmp tperlp
+tpcr:
+    mvi a,13
+    call lcd
+    mvi a,10
+    ret
+tperw:
+    call romchget
+    jmp exit
+tpmnod: db 'No answer from the disk drive',0
+tpmerr: db 'Disk read error',0
+tpmnot: db 'Not a z100 story disk',0
+tpmmem: db 'Not enough RAM',0
+tpmsk: db 'The drive has a .Z3 file but',10
+    db "can't seek in it, and no z100",10
+    db 'story disk (see README)',0
+
+;lays out the page cache: a tag per
+; slot under the stack (with 128 bytes
+; to spare: disk reads add the ROM's
+; RS-232 and interrupt code), slots
+; below that down to free space + 128.
+; Twice: first with room for cmax tags,
+; then for the slots that fit, plus one
+csetup:
+    mvi a,cmax
+    call cslay
+    inr a
+    call cslay
+    cpi 4
+    jc cnomem
+    sta cn
+    xra a
+    sta cnext
+    lxi h,0ffffh ;no page found yet
+    shld clast
+    lhld ctags
+    lda cn
+    add a
+    mov b,a
+csclr:
+    mvi m,0ffh
+    inx h
+    dcr b
+    jnz csclr
+    ret
+;inpar: a = tags to make room for
+;outpar: a = slots that fit (at most a)
+cslay:
+    push psw
+    add a
+    cma
+    mov e,a
+    mvi d,0ffh
+    inx d ;de = -2a
+    lhld dynbase
+    dad d
+    lxi d,(0 - stksize - 128)
+    dad d
+    shld ctags
+    mov a,h
+    sta ctoph
+    lhld frespc
+    lxi d,(128 + 255)
+    dad d
+    pop d ;d = the most
+    lda ctoph
+    sub h
+    jc cnomem
+    cmp d
+    rc
+    mov a,d
+    ret
+
+;carry set if RAM files can't grow to
+; end at hl; the cache gives up its
+; lowest slots for them, keeping 4
+;PRESERVES bc, de, hl
+cneed:
+    push h
+    push d
+    lxi d,(128 + 255)
+    dad d
+    jc cnno
+    lda ctoph
+    sub h
+    jc cnno
+    cpi 4
+    jc cnno
+    lxi h,cn
+    cmp m
+    jnc cnyes
+    mov m,a
+    xra a
+    sta cnext
+    lxi h,0ffffh
+    shld clast
+cnyes:
+    ora a
+    pop d
+    pop h
+    ret
+cnno:
+    pop d
+    pop h
+    stc
+    ret
+
+;finds story page hl (0-511) in the
+; cache, reading it from the disk if
+; it isn't there
+;outpar: hl = the page's slot address
+;PRESERVES bc, de
+cpage:
+    push d
+    xchg ;de = page
+    lhld clast
+    mov a,l
+    cmp e
+    jnz cpsrch
+    mov a,h
+    cmp d
+    jnz cpsrch
+    lda clasth
+    mov h,a
+    mvi l,0
+    pop d
+    ret
+cpsrch:
+    lhld tpnpg
+    mov a,e
+    sub l
+    mov a,d
+    sbb h
+    cnc error ;past the story's end
+    push b
+    lhld ctags
+    lda cn
+    mov b,a
+    mvi c,0
+cpslp:
+    mov a,m
+    inx h
+    cmp e
+    jnz cpsnx
+    mov a,m
+    ani 7fh ;bit 7: used lately
+    cmp d
+    jz cphit
+cpsnx:
+    inx h
+    inr c
+    dcr b
+    jnz cpslp
+    ;not there: the clock hand passes
+    ; slots used lately (clearing their
+    ; bit 7), reuses the first other one
+cpclk:
+    lda cnext
+    mov c,a
+    inr a
+    lxi h,cn
+    cmp m
+    jc cpnw
+    xra a
+cpnw:
+    sta cnext
+    lhld ctags
+    mov a,c
+    add a
+    add l
+    mov l,a
+    mvi a,0
+    adc h
+    mov h,a
+    inx h
+    mov a,m
+    ora a
+    jp cpuse
+    ani 7fh
+    mov m,a
+    jmp cpclk
+cpuse:
+    dcx h
+    mov m,e
+    inx h
+    mov a,d
+    ori 80h
+    mov m,a
+    push d ;page
+    xchg
+    inx h ;its slot on the disk
+    lda ctoph
+    dcr a
+    sub c
+    push psw
+    mov d,a
+    mvi e,0
+    call tpread
+    pop psw
+    pop d
+    jmp cpset
+cphit:
+    mov a,m
+    ori 80h
+    mov m,a
+    lda ctoph
+    dcr a
+    sub c
+cpset:
+    xchg
+    shld clast
+    sta clasth
+    mov h,a
+    mvi l,0
+    pop b
+    pop d
+    ret
+
+;gets b (1-4) story bytes at address
+; cde into hl (zgeta, outside dynamic
+; memory)
+tzget:
+    push h
+    mov h,c
+    mov l,d
+    call cpage
+    mov l,e
+    mov a,m
+    pop h
+    mov m,a
+    inx h
+    dcr b
+    rz
+    inr e
+    jnz tzget
+    inr d
+    jnz tzget
+    inr c
+    jmp tzget
+
+;copies bc (>0) story bytes from address
+; hl (first 64K) to de
+tzcopy:
+    push b
+    push h
+    xchg
+    push h
+    mvi c,0
+    mvi b,1
+    call tzget
+    pop d
+    inx d
+    pop h
+    inx h
+    pop b
+    dcx b
+    mov a,b
+    ora c
+    jnz tzcopy
+    ret
+    endif
+
 ;init code to be called when game
 ; starting, to set up reading from
 ; game image - need to call this
 ; before using zgeta, zputa
 ;DESTROYS ALL REGS
 setupimage:
+    if tpdd
+    ;game name from the disk header
+    lxi h,tpname
+    lxi d,myname
+    lxi b,5
+    call memcopy
+    ;copy game image dynamic mem to
+    ; ram, 9 bytes past its end (see
+    ; below)
+    lhld dynsize
+    lxi b,9
+    dad b
+    mov b,h
+    mov c,l
+    lhld dynbase
+    xchg
+    lxi h,0
+    jmp tzcopy
+    else
     ;the block currently selected is
     ; first (contains interpreter)
     call getrex
@@ -8762,6 +9964,7 @@ stpram:
     xchg        ; de=dst
     lxi h,roimg ; hl=src
     jmp memcopy
+    endif
     
     
 ; ******** RAM INTERRUPT CODE ******* ;
@@ -8769,6 +9972,7 @@ stpram:
 ; interrupt code, which gets copied   ;
 ; on startup into ram.                ;
 
+    if (1 - tpdd)
 rmicd:
 rramint:
 ;;ramint: ;interrupts are disabled
@@ -8804,6 +10008,7 @@ rexit2:
     lxi h,0 ;intvec = reset
     jmp int2
 rmicde:
+    endif
 
 
 ; ********* RAM FUNCTIONS *********** ;
@@ -8816,6 +10021,12 @@ ramfuncsromcopystart:
 
 ;selects MAIN ROM
 xxxmanrom:
+    if tpdd
+;(Z100.CO runs in RAM: the main ROM
+; is always there)
+xxxoptrom:
+    ret
+    else
     di
     if (pc8201 + t200)
     in bankin ;bank port setting
@@ -8846,6 +10057,7 @@ xxxoptrom:
     endif
     ei
     ret
+    endif
 
 ;calls lnkfil
 xxxmylnkfil:
@@ -9080,6 +10292,7 @@ xxxsafeplot:
     ret
     endif
 
+    if (1 - tpdd)
 ;copies bytes from given REX block to
 ; array in ram
 ;inpars:
@@ -9173,6 +10386,7 @@ xxxstplpe:
     call selrex ; back to interp. blk
     ei
     ret
+    endif
 
     
 ;cleanup code related to game image,
@@ -9180,6 +10394,7 @@ xxxstplpe:
 xxxclnimg:
     ret
 
+    if (1 - tpdd)
 ;determines what REX block is currently
 ; selected
 ;OPT ROM must be selected before this
@@ -9353,6 +10568,7 @@ xxxbnf:
     mov a,c
     pop b
     ret
+    endif
 
 ramfuncsromcopyend:
 
@@ -9395,6 +10611,11 @@ safechget equ (safelcd + 3)
     dw (xxxsafechget - ramfuncsromcopystart)
 cgetlp equ (safechget + 3)
     dw (xxxcgetlp - ramfuncsromcopystart)
+    if tpdd
+clnimg equ (cgetlp + 3)
+    dw (xxxclnimg - ramfuncsromcopystart)
+jtab1 equ (clnimg + 3)
+    else
 zgtabl equ (cgetlp + 3)
     dw (xxxzgtabl - ramfuncsromcopystart)
 zgtlp equ (zgtabl + 3)
@@ -9429,12 +10650,14 @@ bfnd equ (drsrch + 3)
     dw (xxxbfnd - ramfuncsromcopystart)
 bnf equ (bfnd + 3)
     dw (xxxbnf - ramfuncsromcopystart)
+jtab1 equ (bnf + 3)
+    endif
     if useplot
-safeplot equ (bnf + 3)
+safeplot equ jtab1
     dw (xxxsafeplot - ramfuncsromcopystart)
 jtab2 equ (safeplot + 3)
     else
-jtab2 equ (bnf + 3)
+jtab2 equ jtab1
     endif
     if cmdkeys
 keyget equ jtab2
@@ -9504,7 +10727,11 @@ vend equ (vcol + 1)
     else
 vend equ (restorezsp + 2)
     endif
+    if (high(vend) - high(vend + stscols + stsrgtlen + 5))
+stsbuf equ ((vend + 255) & 0ff00h) ;next page
+    else
 stsbuf equ vend
+    endif
 stsrgt equ (stsbuf + stscols)
 stsptr equ (stsrgt + stsrgtlen)
 stslim equ (stsptr + 2)
@@ -9526,14 +10753,20 @@ inpbufusedend equ vend
 ; "alternate LCD character buffer".   ;
 
 ;ram portion of interrupt code
+    if tpdd
+tmpstack equ altlcd
+    else
 ramint equ altlcd
 ramint2 equ (ramint + rramint2 - rramint)
 exit equ (ramint + rexit - rramint)
 exit2 equ (ramint + rexit2 - rramint)
+    endif
 
 ; ************* ALTLCD ************** ;
 ; ************ VARIABLES ************ ;
+    if (1 - tpdd)
 tmpstack equ (ramint + rmicde - rmicd)
+    endif
 tmpstackend equ (tmpstack + 7)
 dynbase equ (tmpstackend + 1)
 dynsize equ (dynbase + 2)
@@ -9541,13 +10774,44 @@ mdynsize equ (dynsize + 2) ; -dynsize
 dyntop equ (mdynsize + 2)
 zstk equ (dyntop + 2)
 ramfuncs equ (zstk + 2)
+    if tpdd
+;TPDD build (kept over RESTART)
+tptype equ (ramfuncs + 2) ;drive: 1 or
+                          ; 2, 0 = none
+tprec equ (tptype + 1) ;TPDD2: record in
+                       ; the drive's cache
+tpnpg equ (tprec + 1)  ;story pages
+tpbuf equ (tpnpg + 2)  ;startup buffer
+tpname equ (tpbuf + 2) ;game name (5)
+ctags equ (tpname + 5) ;page of each
+                       ; cache slot
+ctoph equ (ctags + 2)  ;slot i is page
+                       ; ctoph-1-i
+cn equ (ctoph + 1)     ;slots in use
+cnext equ (cn + 1)     ;next to reuse
+clast equ (cnext + 1)  ;last page found
+clasth equ (clast + 2) ; and its slot
+tpbyte equ (clasth + 1)
+tpkt equ (tpbyte + 1)  ;packet (8)
+tpslot equ (tpkt + 8)  ;tpread's slot,
+tpdst equ (tpslot + 2) ; destination,
+tptry equ (tpdst + 2)  ; tries left,
+tpsp equ (tptry + 1)   ; stack pointer
+tpnosk equ (tpsp + 2)  ;1: a .Z3 file,
+                       ; but no Seek
+roimg equ (tpnosk + 1) ;story header
+                       ; bytes 0-31
+tpvend equ (roimg + 32)
+    else
+tpvend equ (ramfuncs + 2)
+    endif
 ;START of memory to be zeroed on
 ; (re)start
     if fastscreen
-scrq equ (ramfuncs + 2) ;screen copy
+scrq equ tpvend ;screen copy
 zinit1 equ (scrq + 2)
     else
-zinit1 equ (ramfuncs + 2)
+zinit1 equ tpvend
     endif
     if cmdkeys
 histq equ zinit1 ;command history
@@ -9667,8 +10931,10 @@ altlcdusedend equ (restorezsp + 2)
     error variables overflow altlcd
     endif
 
+    if (1 - tpdd)
 ; ***** GAME IMAGE STARTS HERE: ***** ;
 roimg equ 12032
+    endif
 ;(note that .aseg ends at 12031)
 
 end

@@ -40,7 +40,7 @@ MODELS = {"m100": (0, "m100", "M100"), "m102": (1, "m102", "M102"),
 
 
 def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None,
-                 model: str = "m100") -> str:
+                 model: str = "m100", com_other: str | None = None) -> str:
     """Build a private $HOME for VirtualT so tests never touch the real setup.
 
     VirtualT finds "VT Emulation" under $HOME/Documents and FLTK keeps its
@@ -51,6 +51,9 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
     model "m102" emulates a Tandy 102 instead, with the same memory setup
     (REX) and a copy of the M100 REX flash. Returns the model's folder, which
     holds the rex_flash.bin VirtualT will use.
+
+    com_other connects the emulated serial port to that host device (a pty
+    from harness/tpdd.py), VirtualT's "Other Host Port" setting.
     """
     import shutil
 
@@ -85,8 +88,9 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
     # Pin settings the real prefs remember from the user's own sessions:
     # the model VirtualT last ran as, and its speed (2.4 MHz; tests that want
     # more use the "speed" command).
-    prefs = re.sub(r"(?m)^(Model|fullspeed):.*\n", "", prefs)
-    prefs = prefs.replace("[.]\n", f"[.]\n\nModel:{number}\nfullspeed:0\n", 1)
+    prefs = re.sub(r"(?m)^(Model|fullspeed|ComMode|ComOther):.*\n", "", prefs)
+    com = f"ComMode:3\nComOther:{com_other}\n" if com_other else "ComMode:0\n"
+    prefs = prefs.replace("[.]\n", f"[.]\n\nModel:{number}\nfullspeed:0\n{com}", 1)
     if model != "m100":
         # copy the M100 memory settings (REX mode, file names) to this model
         dst = os.path.join(vt_dir, folder)

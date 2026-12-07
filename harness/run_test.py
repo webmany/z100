@@ -20,6 +20,13 @@ A test is a JSON file (paths are relative to it):
         "start": "FARSD0",                     #   image to start
         "via": "direct"                        #   or "manager" (REX Manager menus)
       },
+      "tpdd": {                                # optional: run Z100.CO with a story
+        "co": "../build/Z100.CO",              #   disk in the TPDD emulator
+        "disk": "../build/disks/FARSD.pdd2",   #   (tools/tpddemu.py), and/or a
+        "files": "../build/disks/files",       #   folder of files it serves;
+        "drive": 2                             #   started the way a user would
+      },                                       #   (keep real speed: z100's drive
+                                               #   timeouts are loop counts)
       "restart": false,                        # jump to the ROM reset vector first
       "load": [{"file": "ZM.DO", "until": "ZM.DO", "timeout": 10}],
       "type": [                                # typed via the ROM key buffer; \\n = Enter
@@ -202,6 +209,23 @@ class Runner:
         self.until("Install ROM", 10, "install prompt")
         vt.type_text("Y")
 
+    def start_tpdd(self, tp: dict) -> None:
+        """Load Z100.CO into a RAM file and start it as the README says."""
+        vt = self.vt
+        co = os.path.join(self.base, tp["co"])
+        org = int.from_bytes(open(co, "rb").read()[:2], "little")
+        vt.load(co)
+        self.until("Select:", 20, "menu after load")
+        vt.pump(1.5)
+        self.basic()
+        for line in ("CLS", f"CLEAR 0,{org}", 'LOADM "Z100"', 'KILL "Z100.CO"'):
+            vt.type_text(line + "\n")
+            if not vt.wait_for(lambda: [r for r in vt.screen_ram() if r.strip()][-1:] == ["Ok"], 20):
+                raise VTError(f"{line}: no Ok; screen={vt.screen_ram()}")
+            vt.type_text("CLS\n" if line != "CLS" else "")
+            vt.pump(0.5)
+        vt.type_text(f"CALL {org}\n")
+
     def run(self, m100_dir: str | None) -> bool:
         vt, spec, base = self.vt, self.spec, self.base
         name = spec.get("name", "test")
@@ -234,6 +258,8 @@ class Runner:
             if m100_dir is None:
                 raise VTError("REX tests need a launched (sandboxed) VirtualT")
             self.start_rex(spec["rex"], m100_dir)
+        if spec.get("tpdd"):
+            self.start_tpdd(spec["tpdd"])
         prompt = spec.get("prompt")
         for item in spec.get("type", []):
             item = {"text": item} if isinstance(item, str) else item
@@ -321,7 +347,14 @@ def run_test(path: str, args) -> bool:
         with ctx as home:
             if args.keep:
                 print(f"  sandbox HOME: {home}")
-            m100 = make_sandbox(home, model=args.model)
+            drive = None
+            if spec.get("tpdd"):
+                from tpddemu import TPDD
+                tp = spec["tpdd"]
+                disk = open(os.path.join(base, tp["disk"]), "rb").read() if tp.get("disk") else None
+                files = os.path.join(base, tp["files"]) if tp.get("files") else None
+                drive = TPDD(disk, tp.get("drive", 1), files).start()
+            m100 = make_sandbox(home, model=args.model, com_other=drive and drive.path)
             if spec.get("rex"):
                 prepare_rex(spec, base, m100)
             try:
@@ -329,6 +362,10 @@ def run_test(path: str, args) -> bool:
                 return Runner(vt, spec, base).run(m100)
             finally:
                 vt.close(terminate=not args.keep)
+                if drive:
+                    if args.log:
+                        open(args.log, "a").write("\n".join(drive.log) + "\n")
+                    drive.stop()
     except VTError as e:
         print(f"ERROR  {spec.get('name', path)}: {e}")
         return False

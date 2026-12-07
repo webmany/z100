@@ -9,14 +9,17 @@
 # ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 # FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
 # more details: COPYING, or <https://www.gnu.org/licenses/gpl-3.0.html>.
-"""Window for packaging a version 3 story (.DAT / .z3) into REX blocks for z100.
+"""Window for packaging a version 3 story (.DAT / .z3) for z100: into REX
+blocks, or onto a TPDD story disk with Z100.CO (the no-REX version).
 
     python3 tools/z100pkg_gui.py        (Windows: py tools\\z100pkg_gui.py)
 
-Pick the story file, the machine and REX version, and an output folder; the
-window shows what the story needs (blocks, free RAM) and writes NAME0.bx ...
-Next to src/z100.asm it assembles the matching interpreter itself (no make
-needed); elsewhere, choose an assembled interpreter .bin.
+Pick the story file, REX or TPDD, the machine (REX) or drive (TPDD), and an
+output folder; the window shows what the story needs (blocks or disk, free
+RAM) and writes NAME0.bx ... for REX, or Z100.CO and NAME.pdd1 / NAME.pdd2 /
+NAME.Z3 for a TPDD. Next to src/z100.asm it assembles the matching
+interpreter itself (no make needed); elsewhere, choose an assembled
+interpreter (.bin for REX, .CO for TPDD).
 
 Needs Python 3.7+ with Tk (python.org installers for Windows and macOS
 include it; on Linux install python3-tk; Homebrew: brew install python-tk).
@@ -32,6 +35,7 @@ from tkinter import filedialog, messagebox, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import z100disk  # noqa: E402
 import z100pkg  # noqa: E402
 
 SOURCE = os.path.join(os.path.dirname(HERE), "src", "z100.asm")
@@ -40,6 +44,11 @@ DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
 # stack, RAM routines, the screen copy, command history and transcript buffer
 # (3484 bytes with every option on)
 RAM_OVERHEAD = 3500
+# Z100.CO's own size, roughly (it sits at the top of RAM), and the fewest
+# story pages it will cache
+CO_SIZE = 11500
+MIN_CACHE = 4 * 256
+TPDD1_MAX = (z100disk.RECORDS[1] * z100disk.PER_SECTOR - 1) * z100disk.SLOT
 
 
 def story_info(data: bytes) -> dict:
@@ -60,11 +69,15 @@ def story_info(data: bytes) -> dict:
                          f"z100 allows at most {z100pkg.MAX_DYN}.")
     else:
         length = min(len(data), 128 * 1024)
+        info["length"] = length
         info["blocks"] = z100pkg.block_count(length)
         last = (z100pkg.DATA_END - z100pkg.BLOCK0_START - z100pkg.OVERLAP
                 + (z100pkg.DATA_END - z100pkg.BLOCKN_START - z100pkg.OVERLAP) * (z100pkg.MAX_BLOCKS - 1))
         if length > last:
-            info["error"] = "It's too big for 5 REX blocks."
+            info["rex_error"] = "It's too big for 5 REX blocks."
+        if length > TPDD1_MAX:
+            info["tpdd1_error"] = (f"It's too big for a TPDD1 story disk (at most {TPDD1_MAX:,} "
+                                   "bytes): use a TPDD2 disk or a .Z3 file.")
     return info
 
 
@@ -74,6 +87,7 @@ def default_name(path: str) -> str:
 
 
 MACHINES = {"m100": "Model 100/102", "t200": "Tandy 200", "pc8201": "PC-8201A"}
+DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file"}
 
 
 def assemble_interp(machine: str, rex49: bool, status: bool) -> bytes:
@@ -86,6 +100,14 @@ def assemble_interp(machine: str, rex49: bool, status: bool) -> bytes:
     return bytes(mem.get(a, 0) for a in range(0x8000))
 
 
+def assemble_co(status: bool) -> tuple[int, bytes]:
+    """Z100.CO for the Model 100 / Tandy 102: (load address, file bytes)."""
+    import z100co
+    with open(SOURCE, encoding="latin-1") as f:
+        org, code, _lst = z100co.build(f.read(), {"statusline": int(status)})
+    return org, z100co.co_file(org, code)
+
+
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -95,6 +117,8 @@ class App:
         self.name_edited = False
         self.machine = tk.StringVar(value="m100")
         self.rex = tk.StringVar(value="48")
+        self.target = tk.StringVar(value="rex")
+        self.drive = tk.StringVar(value="1")
         self.status = tk.BooleanVar(value=True)
         self.interp_path = tk.StringVar()
         self.outdir = tk.StringVar(value=DEFAULT_OUT if os.path.isdir(os.path.dirname(DEFAULT_OUT)) else "")
@@ -123,13 +147,24 @@ class App:
         vcmd = (root.register(self.check_name), "%P")
         self.name_entry = ttk.Entry(name_row, textvariable=self.name, width=8, validate="key", validatecommand=vcmd)
         self.name_entry.pack(side="left")
-        ttk.Label(name_row, text="  up to 5 capitals or digits; blocks are NAME0, NAME1, …").pack(side="left")
+        self.name_note = ttk.Label(name_row)
+        self.name_note.pack(side="left")
+        r += 1
+
+        ttk.Label(f, text="Story goes on").grid(row=r, column=0, sticky="w", pady=(10, 0))
+        row = ttk.Frame(f)
+        row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(10, 0))
+        for text, val in (("REX (ROM blocks)", "rex"), ("TPDD disk drive (no REX; Model 100 / 102)", "tpdd")):
+            ttk.Radiobutton(row, text=text, value=val, variable=self.target,
+                            command=self.target_changed).pack(side="left", padx=(0, 12))
         r += 1
 
         opts = ttk.LabelFrame(f, text="Interpreter", padding=8)
         opts.grid(row=r, column=0, columnspan=3, sticky="ew", pady=10)
         opts.columnconfigure(1, weight=1)
         self.opt_widgets = []
+        self.rex_widgets = []  # REX-only choices
+        self.tpdd_widgets = []  # TPDD-only choices
         ttk.Label(opts, text="Machine").grid(row=0, column=0, sticky="w")
         row = ttk.Frame(opts)
         row.grid(row=0, column=1, sticky="w", padx=6)
@@ -138,6 +173,8 @@ class App:
             w = ttk.Radiobutton(row, text=text, value=val, variable=self.machine)
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
+            if val != "m100":
+                self.rex_widgets.append(w)
         ttk.Label(opts, text="REX").grid(row=1, column=0, sticky="w")
         row = ttk.Frame(opts)
         row.grid(row=1, column=1, sticky="w", padx=6)
@@ -145,19 +182,28 @@ class App:
             w = ttk.Radiobutton(row, text=text, value=val, variable=self.rex)
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
+            self.rex_widgets.append(w)
         w = ttk.Checkbutton(opts, text="Status line (location, score and moves on the bottom row)",
                             variable=self.status)
-        w.grid(row=2, column=1, sticky="w", padx=6)
+        w.grid(row=3, column=1, sticky="w", padx=6)
         self.opt_widgets.append(w)
-        ttk.Label(opts, text="Or use file").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opts, text="TPDD").grid(row=2, column=0, sticky="w")
         row = ttk.Frame(opts)
-        row.grid(row=3, column=1, sticky="ew", padx=6, pady=(6, 0))
+        row.grid(row=2, column=1, sticky="w", padx=6)
+        for val, text in DRIVES.items():
+            w = ttk.Radiobutton(row, text=text, value=val, variable=self.drive, command=self.show_info)
+            w.pack(side="left", padx=(0, 12))
+            self.opt_widgets.append(w)
+            self.tpdd_widgets.append(w)
+        ttk.Label(opts, text="Or use file").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        row = ttk.Frame(opts)
+        row.grid(row=4, column=1, sticky="ew", padx=6, pady=(6, 0))
         row.columnconfigure(0, weight=1)
         ttk.Entry(row, textvariable=self.interp_path, state="readonly").grid(row=0, column=0, sticky="ew")
         ttk.Button(row, text="Choose…", command=self.choose_interp).grid(row=0, column=1, padx=(6, 0))
         ttk.Button(row, text="Clear", command=lambda: self.set_interp("")).grid(row=0, column=2, padx=(6, 0))
         self.interp_note = ttk.Label(opts, foreground="gray")
-        self.interp_note.grid(row=4, column=1, sticky="w", padx=6)
+        self.interp_note.grid(row=5, column=1, sticky="w", padx=6)
         r += 1
 
         ttk.Label(f, text="Output folder").grid(row=r, column=0, sticky="w")
@@ -175,6 +221,7 @@ class App:
 
         self.name.trace_add("write", lambda *_: self.update_state())
         self.set_interp("")
+        self.target_changed()
 
     # --- inputs ---------------------------------------------------------
     def check_name(self, proposed: str) -> bool:
@@ -211,25 +258,50 @@ class App:
         self.update_state()
 
     def choose_interp(self):
-        path = filedialog.askopenfilename(
-            title="Choose an assembled z100 interpreter",
-            filetypes=[("z100 interpreter", "*.bin"), ("All files", "*")])
+        if self.target.get() == "tpdd":
+            types = [("z100 TPDD interpreter", "*.CO *.co"), ("All files", "*")]
+        else:
+            types = [("z100 interpreter", "*.bin"), ("All files", "*")]
+        path = filedialog.askopenfilename(title="Choose an assembled z100 interpreter", filetypes=types)
         if path:
             self.set_interp(path)
 
     def set_interp(self, path: str):
         self.interp_path.set(path)
-        state = "disabled" if path else "normal"
-        for w in self.opt_widgets:
-            w.configure(state=state)
+        self.enable_options()
         if path:
             self.interp_note.configure(text="The options above are ignored: this file is used as it is.")
         elif self.have_source:
             self.interp_note.configure(text="Assembled from src/z100.asm with the options above.")
         else:
             self.interp_note.configure(
-                text="src/z100.asm isn't next to this tool: choose an interpreter .bin.")
+                text="src/z100.asm isn't next to this tool: choose an interpreter "
+                     + (".CO." if self.target.get() == "tpdd" else ".bin."))
         self.update_state()
+
+    def enable_options(self):
+        fixed = bool(self.interp_path.get())
+        tpdd = self.target.get() == "tpdd"
+        for w in self.opt_widgets:
+            off = fixed or (tpdd and w in self.rex_widgets) or (not tpdd and w in self.tpdd_widgets)
+            # the drive choice still matters with a chosen .CO
+            if tpdd and w in self.tpdd_widgets:
+                off = False
+            w.configure(state="disabled" if off else "normal")
+
+    def target_changed(self):
+        tpdd = self.target.get() == "tpdd"
+        if tpdd:
+            self.machine.set("m100")
+        self.name_note.configure(text="  up to 5 capitals or digits; " + (
+            "the disk image is NAME.pdd1 / .pdd2, or the file NAME.Z3" if tpdd
+            else "blocks are NAME0, NAME1, …"))
+        if self.interp_path.get():
+            # a .bin is no use for TPDD, nor a .CO for REX
+            self.interp_path.set("")
+        self.set_interp("")
+        if self.info:
+            self.show_info()
 
     def choose_out(self):
         path = filedialog.askdirectory(title="Choose the output folder", initialdir=self.outdir.get() or None)
@@ -244,17 +316,37 @@ class App:
             return
         lines = [f"Version {i['version']}, release {i['release']}, serial {i['serial']}; "
                  f"{i['size'] / 1024:.0f}K, dynamic memory {i['dynamic']} bytes"]
-        if "error" in i:
-            lines.append(i["error"])
+        problem = self.problem()
+        if problem:
+            lines.append(problem)
             self.info_label.configure(text="\n".join(lines), foreground="red")
+            self.update_state()
             return
-        ram = (i["dynamic"] + RAM_OVERHEAD + 1023) // 1024
-        lines.append(f"Needs {i['blocks']} REX block{'s' if i['blocks'] > 1 else ''} "
-                     f"and about {ram}K of free RAM to play.")
+        if self.target.get() == "tpdd":
+            ram = (CO_SIZE + i["dynamic"] + RAM_OVERHEAD + MIN_CACHE + 1023) // 1024
+            where = DRIVES[self.drive.get()]
+            lines.append(f"Goes on a {where}; needs about {ram}K of free RAM to play "
+                         "(more RAM caches more of the story).")
+        else:
+            ram = (i["dynamic"] + RAM_OVERHEAD + 1023) // 1024
+            lines.append(f"Needs {i['blocks']} REX block{'s' if i['blocks'] > 1 else ''} "
+                         f"and about {ram}K of free RAM to play.")
         self.info_label.configure(text="\n".join(lines), foreground="")
+        self.update_state()
+
+    def problem(self) -> str | None:
+        """Why the story can't be packaged the chosen way, or None."""
+        i = self.info
+        if i is None:
+            return None
+        if "error" in i:
+            return i["error"]
+        if self.target.get() == "tpdd":
+            return i.get("tpdd1_error") if self.drive.get() == "1" else None
+        return i.get("rex_error")
 
     def update_state(self):
-        ready = (self.info is not None and "error" not in self.info and len(self.name.get()) > 0
+        ready = (self.info is not None and self.problem() is None and len(self.name.get()) > 0
                  and (bool(self.interp_path.get()) or self.have_source))
         self.go.configure(state="normal" if ready else "disabled")
 
@@ -269,7 +361,10 @@ class App:
         name = self.name.get().upper()
         out = self.outdir.get().strip()
         if not out:
-            messagebox.showerror("No output folder", "Choose a folder for the .bx files.")
+            messagebox.showerror("No output folder", "Choose a folder for the files.")
+            return
+        if self.target.get() == "tpdd":
+            self.package_tpdd(name, out)
             return
         try:
             if self.interp_path.get():
@@ -315,10 +410,61 @@ class App:
                  f"then select {name}0 and press Enter.")
 
 
+    def package_tpdd(self, name: str, out: str):
+        drive = self.drive.get()
+        disk_name = f"{name}.Z3" if drive == "file" else f"{name}.pdd{drive}"
+        try:
+            if self.interp_path.get():
+                with open(self.interp_path.get(), "rb") as fh:
+                    co = fh.read()
+                if len(co) < 7:
+                    raise ValueError("That isn't a .CO file.")
+                org = co[0] | co[1] << 8
+                what = os.path.basename(self.interp_path.get())
+            else:
+                self.root.config(cursor="watch")
+                self.root.update_idletasks()
+                org, co = assemble_co(self.status.get())
+                what = "Model 100/102, TPDD, " + ("status line" if self.status.get() else "no status line")
+            if drive == "file":
+                disk = z100disk.check_story(self.story)
+            else:
+                disk = z100disk.image(self.story, name, int(drive))
+        except Exception as e:  # DiskError, AsmError, OSError, ValueError
+            messagebox.showerror("Packaging failed", str(e))
+            return
+        finally:
+            self.root.config(cursor="")
+
+        files = {"Z100.CO": co, disk_name: disk}
+        existing = [fn for fn in files if os.path.exists(os.path.join(out, fn))]
+        if existing and not messagebox.askyesno(
+                "Replace files?", f"{', '.join(existing)} already in {out}.\nReplace them?"):
+            return
+        try:
+            os.makedirs(out, exist_ok=True)
+            for fn, data in files.items():
+                with open(os.path.join(out, fn), "wb") as fh:
+                    fh.write(data)
+        except OSError as e:
+            messagebox.showerror("Can't write the files", str(e))
+            return
+        self.say(f"{os.path.basename(self.story_path.get())} -> Z100.CO, {disk_name}  ({what})")
+        self.say(f"  in {out}")
+        if drive == "file":
+            self.say(f"  Serve {disk_name} from a TPDD emulator that supports Seek "
+                     "(e.g. tools/tpddemu.py --files).")
+        else:
+            self.say(f"  Serve {disk_name} with a TPDD emulator (tools/tpddemu.py --image, or dl2), "
+                     "or write it to a disk.")
+        self.say(f"  Copy Z100.CO to the Model 100, then in BASIC: "
+                 f"CLEAR 0,{org}: LOADM \"Z100\": KILL \"Z100.CO\": CALL {org}")
+
+
 def main() -> int:
     root = tk.Tk()
     App(root)
-    root.minsize(640, 420)
+    root.minsize(640, 480)
     root.mainloop()
     return 0
 

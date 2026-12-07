@@ -1,12 +1,14 @@
 # z100 — Z-machine interpreter for the TRS-80 Model 100, Tandy 200 and NEC PC-8201A
 
 Plays version 3 Z-code games (Zork and friends) on a Model 100, Tandy 102,
-Tandy 200 or NEC PC-8201A, with the game stored in a REX flash cartridge. Built on **z100 v0.1** by Clinton
+Tandy 200 or NEC PC-8201A, with the game stored in a REX flash cartridge,
+or on a Model 100 or Tandy 102 with the game on a TPDD disk drive (see
+[TPDD version](#tpdd-version-no-rex)). Built on **z100 v0.1** by Clinton
 Reddekop (2015, GPL v3); the original is kept unmodified in
 `reference/z100v0.1-portable/`.
 
-To turn a game's `.DAT` file into REX blocks, run the packager window,
-`python3 tools/z100pkg_gui.py`. See [Putting a game into
+To turn a game's `.DAT` file into REX blocks, or into `Z100.CO` and a
+TPDD story disk, run the packager window, `python3 tools/z100pkg_gui.py`. See [Putting a game into
 REX](#putting-a-game-dat-file-into-rex).
 
 ## How it works
@@ -27,7 +29,7 @@ interpreters call `.z3` or `.zip`, so no conversion is needed.
 
 ### The easy way: the packager window
 
-![The z100 story packager window after packaging ZORK1.DAT for a Model 100 with REX v4.8: the story's version, release, serial and size, 3 REX blocks and about 15K of free RAM needed, and the three ZORK1 blocks written](docs/z100pkg_gui.png)
+![The z100 story packager window after packaging ZORK1.DAT for a TPDD1 story disk: the story's version, release, serial and size, about 28K of free RAM needed, and Z100.CO and ZORK1.pdd1 written, with the BASIC line that starts z100](docs/z100pkg_gui.png)
 
 `tools/z100pkg_gui.py` does the checking and packaging (steps 1 and 2 under
 "From the command line") in one window, with no
@@ -46,6 +48,8 @@ files open with Python.)
    later, or too big) is explained in red, and Package stays off.
 2. **Game name** is filled in from the file name: up to 5 capitals or
    digits. Change it if you like; it's what you'll see in REX Manager.
+   **Story goes on**: REX, or a TPDD disk drive (see [TPDD
+   version](#tpdd-version-no-rex); the rest of this list is about REX).
 3. **Interpreter**: pick the machine (Model 100 / Tandy 102, Tandy 200 or
    NEC PC-8201A), your REX version (v4.8 and older, which includes VirtualT,
    or v4.9+), and whether you want the status line. The window assembles
@@ -56,6 +60,12 @@ files open with Python.)
 5. **Package**. It writes `NAME0.bx`, `NAME1.bx`, … and says what to do
    next. If blocks with the same name are already in the folder, it asks
    before replacing them and removes leftover extra blocks.
+
+For a TPDD, the machine is the Model 100 / Tandy 102, and **TPDD** picks a
+TPDD1 story disk, a TPDD2 story disk, or a plain `.Z3` file for a TPDD
+emulator that can seek. **Package** writes `Z100.CO` and `NAME.pdd1`,
+`NAME.pdd2` or `NAME.Z3`, and shows the BASIC line that starts z100. **Or
+use file** takes a ready-made `Z100.CO` here.
 
 Then load the blocks into REX: see [Loading and starting the
 game](#loading-and-starting-the-game).
@@ -203,6 +213,78 @@ unknown there:
 `RAM.bin` for REX to work on the Tandy 200, so the sandbox writes one
 (72K of zeros, then `00 02`).
 
+## TPDD version (no REX)
+
+`Z100.CO` is z100 built to run from RAM on a Model 100 or Tandy 102 with
+no REX, reading the story from a Tandy Portable Disk Drive (TPDD1 or
+TPDD2) or a TPDD emulator on a PC. It's the same interpreter with the
+same screen, keys, save/restore and transcripts; only where the story
+comes from changes. It has been tested only in VirtualT, against the
+emulator described below, not with a real drive.
+
+```bash
+make co                                          # build/Z100.CO
+make GAME=zork1.z3 NAME=ZORK1 DRIVE=1 disk       # build/disks/ZORK1.pdd1
+```
+
+or use the [packager window](#the-easy-way-the-packager-window) with
+**Story goes on: TPDD disk drive**.
+
+**Where the story comes from.** At start, z100 opens the RS-232 port
+(19200 baud, 8N1) and looks for, in order:
+
+1. **A `.Z3` file it can seek in** (file mode). The first file named
+   `NAME.Z3` on the drive is the story, read with the TPDD Seek command.
+   Real TPDDs don't have Seek, but TPDD emulators on a PC often do. z100
+   checks that Seek really works before using it.
+2. **A z100 story disk** made by `tools/z100disk.py` (or `make disk`). A
+   TPDD1 file can't be longer than 64K, so the story goes on its own disk in
+   z100's layout, read by sector: TPDD1 FDC-mode reads of 256-byte logical
+   sectors, or TPDD2 sector-cache reads. The disk holds just the one story,
+   and a TPDD1 disk holds stories up to 102,144 bytes (Zork I fits;
+   Hitchhiker's, 113K, needs a TPDD2 disk). Don't save other files on a
+   story disk. The image files are in the formats of the dl2 TPDD emulator
+   (`.pdd1`, `.pdd2`); dl2 can serve them, and writing one to a real disk
+   needs a tool that writes TPDD disk images.
+
+z100 keeps story pages in a RAM cache that uses whatever RAM is left. When
+a save file or transcript needs room, the cache gives it pages.
+
+**Loading it.** Put `Z100.CO` in RAM (with TS-DOS, TEENY or a serial
+transfer), then in BASIC, using the address `make co` (or the window) prints:
+
+```basic
+CLEAR 0,51536: LOADM "Z100": KILL "Z100.CO": CALL 51536
+```
+
+`KILL` removes the file's copy so it doesn't take RAM twice. To play again
+later, `CALL 51536` from BASIC, as long as nothing has used that RAM. The
+address changes when z100 does, so use the one `make co` prints.
+
+**RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
+(Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
+other files has room for that and a 10-page cache with Zork I; every other
+page means a disk read (about 0.4 s from the emulator at 19200 baud), so
+more free RAM makes play faster.
+
+**In VirtualT.** VirtualT's built-in TPDD server can't be used: it has no
+sector access, and its Seek command doesn't work (VirtualT 1.7). Instead
+run the emulator in `tools/tpddemu.py`, which serves a story disk image
+and/or a folder of files:
+
+```bash
+python3 tools/tpddemu.py --image build/disks/ZORK1.pdd1 --link /tmp/z100tpdd
+python3 tools/tpddemu.py --files ~/stories --link /tmp/z100tpdd
+```
+
+In VirtualT's serial port setup, pick "Other Host Port" and enter
+`/tmp/z100tpdd`. Start the emulator first, or press OK in that setup again
+after starting it: VirtualT opens the port when it starts and on OK.
+
+`make test-tpdd` runs the self-test from an emulated TPDD2 disk and from a
+file; `make ZORK1=~/Downloads/zork1.dat test-zork1-tpdd` plays the Zork I
+opening from a TPDD1 disk, a TPDD2 disk and a file.
+
 ## Screen
 
 Game text scrolls in rows 1–7. Row 8, the Model 100's function-key label
@@ -332,8 +414,11 @@ commands with a lot of output. Games that use the Z-machine's
 | `src/z100.asm` | Interpreter source (8085) |
 | `tools/asm85.py` | 8085 assembler (reproduces v0.1's `z100.hex` byte for byte; `-D NAME=VALUE`, `if`/`else`/`endif`, `error`) |
 | `tools/z100pkg.py` | Story → REX blocks (same output as the original `z100pkg.c`) |
-| `tools/z100pkg_gui.py` | Window for the same job: pick a story, machine and REX version |
+| `tools/z100pkg_gui.py` | Window for the same job: pick a story, machine and REX version, or a TPDD disk type |
 | `tools/rexflash.py` | List / install / remove images in a REX flash image file |
+| `tools/z100co.py` | Builds `Z100.CO`, the TPDD version |
+| `tools/z100disk.py` | Story → TPDD1 / TPDD2 story disk image |
+| `tools/tpddemu.py` | TPDD1 / TPDD2 emulator on a pseudo-terminal, for VirtualT |
 | `tools/zstory.py` | Builds small v3 test stories from Python |
 | `tests/` | Test stories and VirtualT test definitions |
 | `harness/` | VirtualT socket driver and test runner |

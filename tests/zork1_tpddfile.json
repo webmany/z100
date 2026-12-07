@@ -1,0 +1,23 @@
+{
+  "name": "Zork I r88 from a story file (Z100.CO file mode)",
+  "more": " ",
+  "status_line": true,
+  "status": "Living Room  Score:10  Moves:7",
+  "prompt": ">",
+  "type": [
+    "open mailbox\n",
+    "south\n",
+    "east\n",
+    "open window\n",
+    "enter house\n",
+    "take bottle\n",
+    "west\n"
+  ],
+  "expect": "zork1.expected",
+  "timeout": 600,
+  "tpdd": {
+    "co": "../build/Z100.CO",
+    "files": "../build/disks/zfiles"
+  },
+  "prompt_timeout": 300
+}

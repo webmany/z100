@@ -1,0 +1,8 @@
+{
+  "name": "far side: Z100.CO self test from a TPDD2 story disk",
+  "tpdd": {"co": "../build/Z100.CO", "disk": "../build/disks/FARSD.pdd2", "drive": 2},
+  "more": " ",
+  "status_line": true,
+  "expect": "far_side.expected",
+  "timeout": 300
+}
