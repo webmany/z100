@@ -222,6 +222,11 @@ same screen, keys, save/restore and transcripts; only where the story
 comes from changes. It has been tested only in VirtualT, against the
 emulator described below, not with a real drive.
 
+There's no TPDD version for the Tandy 200 or the PC-8201A. A Tandy 200
+RAM bank has about 19.5K for programs, and z100's 11K of code plus a
+game's dynamic memory (Zork I: 11.6K) doesn't fit in that. On those
+machines z100 runs from REX.
+
 ```bash
 make co                                          # build/Z100.CO
 make GAME=zork1.z3 NAME=ZORK1 DRIVE=1 disk       # build/disks/ZORK1.pdd1
