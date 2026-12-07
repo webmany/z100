@@ -29,7 +29,7 @@ interpreters call `.z3` or `.zip`, so no conversion is needed.
 
 ### The easy way: the packager window
 
-![The z100 story packager window after packaging ZORK1.DAT for a PC-8201A with a TPDD1 story disk: the story's version, release, serial and size, about 28K of free RAM needed, and Z100.CO and ZORK1.pdd1 written, with the BLOAD and EXEC line that starts z100](docs/z100pkg_gui.png)
+![The z100 story packager window after packaging ZORK1.DAT for a Model 100 as 512-byte files: the story's version, release, serial and size, 166 pieces, about 28K of free RAM needed, and Z100.CO and ZORK00.DO to ZORKA5.DO written, with the LOADM and CALL line that starts z100](docs/z100pkg_gui.png)
 
 `tools/z100pkg_gui.py` does the checking and packaging (steps 1 and 2 under
 "From the command line") in one window, with no
@@ -272,22 +272,32 @@ or use the [packager window](#the-easy-way-the-packager-window) with
 z100 keeps story pages in a RAM cache that uses whatever RAM is left. When
 a save file or transcript needs room, the cache gives it pages.
 
-**Loading it.** Put `Z100.CO` in RAM (with TS-DOS, TEENY or a serial
-transfer), then in BASIC, using the address `make co` (or the window) prints:
+**Loading it.** Put `Z100.CO` and `Z100.BA` in RAM (with TS-DOS, TEENY
+or a serial transfer), then pick `Z100.BA` in the main menu. `make co` and
+the packager window write `Z100.BA` next to `Z100.CO`: it's a one-line
+BASIC program that runs the line below for you, made for that build's
+address and machine (rebuild it with the .CO).
+
+Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
+(or the window) prints:
 
 ```basic
-CLEAR 0,50992: LOADM "Z100": KILL "Z100.CO": CALL 50992
+CLEAR 0,50928: LOADM "Z100": KILL "Z100.CO": CALL 50928
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,50688: BLOAD "Z100": KILL "Z100.CO": EXEC 50688
+CLEAR 0,50624: BLOAD "Z100": KILL "Z100.CO": EXEC 50624
 ```
 
-`KILL` removes the file's copy so it doesn't take RAM twice. To play again
-later, `CALL 50992` (`EXEC 50688`) from BASIC, as long as nothing has used
-that RAM. The address changes when z100 does, so use the one `make co`
+`KILL` removes the file's copy so it doesn't take RAM twice: on a 32K
+machine, z100 can't start straight from `Z100.CO` in the menu, because the
+file and the loaded code together leave too little RAM for the game. Next
+time, copy `Z100.CO` in again and pick `Z100.BA` (a second `CALL` says
+"Load Z100.CO again to play": z100 lets its buffers use the RAM of the
+code that only runs at start, which gives the story cache about 680 more
+bytes). The address changes when z100 does, so use the one `make co`
 prints.
 
 **RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
@@ -297,6 +307,25 @@ page means a disk read (about 0.4 s from the emulator at 19200 baud), so
 more free RAM makes play faster. A 32K PC-8201A has about 600 bytes less
 (its RAM ends at F380h), so a slightly smaller cache. A 16K PC-8201A
 doesn't have room.
+
+**Load times.** Zork I on a 32K Model 100 in VirtualT at real speed (2.4
+MHz), from the command that starts z100 to the first `>` prompt, then the
+7 moves of `make test-zork1` (open mailbox, south, east, open window,
+enter house, take bottle, west; typing included):
+
+| Story on | Start to first prompt | 7 moves |
+|---|---|---|
+| REX | 11 s | 24 s |
+| TPDD1 story disk | 41 s | 165 s |
+| TPDD2 story disk | 40 s | 174 s |
+| `.Z3` file (file mode) | 42 s | 175 s |
+| 512-byte files (split mode) | 57 s | 252 s |
+
+The TPDD times come from `tools/tpddemu.py`, which VirtualT receives
+from about 3 times slower than a real drive's 19200 baud, so a real drive
+should be quicker; how much is untested. They also depend on free RAM:
+more RAM means a bigger cache and fewer reads. `harness/run_test.py
+--timing --real-speed TEST.json` measures them.
 
 On the PC-8201A, the drive goes on the RS-232C port.
 
@@ -470,6 +499,31 @@ REX v4.8 and older keep their directory at `4400h`, v4.9+ at `6400h`.
 `make` builds both; `REX=49` picks the newer one for `game`/`package`
 (the default, 48, matches VirtualT's REX image).
 
+### Build options: make menuconfig
+
+```bash
+make menuconfig     # pick the options in a menu; saved in .config
+make showconfig     # print them
+make build          # the REX interpreter (or Z100.CO) they describe
+```
+
+![make menuconfig: the build options menu](docs/menuconfig.png)
+
+The menu sets the machine (`MODEL`), REX or TPDD build (`TARGET=rex` or
+`tpdd`), REX layout (`REX`), the status line (`STATUS`), the debug checks
+(`DEBUG`), and whether these features go in: the fast screen
+(`FASTSCREEN`), direct LCD drawing on the Model 100/102 (`FASTLCD`),
+command keys (`CMDKEYS`) and the transcript (`TRANSCRIPT`). Up/down picks
+an option, space or left/right changes it, S saves, Q quits. Options that
+don't apply to the other settings are dimmed.
+
+Every `make` command reads `.config`, so `make GAME=… game`, `make co`
+and `make test` then use those choices. A setting on the command line
+still wins (`make MODEL=100 build`). Each set of options builds to its own
+file, such as `build/z100-pc8201-rex48-nokeys.bin` for a PC-8201A build
+without command keys; the defaults keep the names above. Delete `.config`
+to go back to the defaults.
+
 ### Windows, macOS and Linux
 
 The assembler (`tools/asm85.py`) and the packager (`tools/z100pkg.py`) are
@@ -485,7 +539,8 @@ py tools\z100pkg.py ZORK1.DAT --interp build\z100-rex48.bin --name ZORK1 -o buil
 
 The `-D` options match the `make` options: `namdir=06400h` for `REX=49`,
 `pc8201=1` for `MODEL=8201`, `t200=1` for `MODEL=200`, `statusline=0` for `STATUS=0`, `debug=1` for
-`DEBUG=1`. Create the
+`DEBUG=1`, and `fastscreen=0`, `fastlcd=0`, `cmdkeys=0`, `transcript=0` for
+the features. Create the
 `build` folder first if it doesn't exist (the packager makes `build\rex`
 itself). To package games only, you need just `z100pkg.py` and an
 already-built interpreter `.bin`, copied from any machine.

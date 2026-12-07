@@ -1,0 +1,12 @@
+{
+  "name": "Zork II r48: opening moves (make ZORK2=path test-zork2)",
+  "rex": {"install": ["../build/rex/ZORK2?.bx"], "start": "ZORK20", "via": "direct"},
+  "speed": "max",
+  "more": " ",
+  "status_line": true,
+  "status": "Great Cavern  Score:0  Moves:6",
+  "prompt": ">",
+  "type": ["take all\n", "turn on lamp\n", "south\n", "south\n", "south\n", "inventory\n"],
+  "expect": "zork2.expected",
+  "timeout": 60
+}

@@ -45,9 +45,10 @@ DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
 # stack, RAM routines, the screen copy, command history and transcript buffer
 # (3484 bytes with every option on)
 RAM_OVERHEAD = 3500
-# Z100.CO's own size, roughly (it sits at the top of RAM), and the fewest
+# RAM Z100.CO keeps at the top of RAM once started (its size less the startup
+# code the buffers reuse), roughly, and the fewest
 # story pages it will cache
-CO_SIZE = 11500
+CO_SIZE = 11400
 MIN_CACHE = 4 * 256
 TPDD1_MAX = (z100disk.RECORDS[1] * z100disk.PER_SECTOR - 1) * z100disk.SLOT
 
@@ -446,8 +447,11 @@ class App:
         finally:
             self.root.config(cursor="")
 
+        import z100co
+        nec = self.machine.get() == "pc8201"
+        ba = z100co.loader_ba(org, nec)
         if drive == "split":
-            files = dict(pieces, **{"Z100.CO": co})
+            files = dict(pieces, **{"Z100.CO": co, "Z100.BA": ba})
             first, last = min(pieces), max(pieces)
             disk_name = f"{first} … {last}"
             # pieces of an earlier, longer story with the same prefix go too
@@ -455,7 +459,7 @@ class App:
             stale = [fn for fn in (os.listdir(out) if os.path.isdir(out) else [])
                      if re.fullmatch(re.escape(prefix) + r"[0-9A-F]{2}\.DO", fn, re.IGNORECASE)]
         else:
-            files = {"Z100.CO": co, disk_name: disk}
+            files = {"Z100.CO": co, "Z100.BA": ba, disk_name: disk}
             stale = []
         existing = sorted(set(fn for fn in files if os.path.exists(os.path.join(out, fn))) | set(stale))
         if len(existing) > 4:
@@ -473,7 +477,7 @@ class App:
         except OSError as e:
             messagebox.showerror("Can't write the files", str(e))
             return
-        self.say(f"{os.path.basename(self.story_path.get())} -> Z100.CO, {disk_name}  ({what})")
+        self.say(f"{os.path.basename(self.story_path.get())} -> Z100.CO, Z100.BA, {disk_name}  ({what})")
         self.say(f"  in {out}")
         if drive == "split":
             self.say(f"  Copy all {len(pieces)} .DO files to the drive (a Backpack Drive's SD "
@@ -484,10 +488,8 @@ class App:
         else:
             self.say(f"  Serve {disk_name} with a TPDD emulator (tools/tpddemu.py --image, or dl2), "
                      "or write it to a disk.")
-        import z100co
-        nec = self.machine.get() == "pc8201"
-        self.say(f"  Copy Z100.CO to the {'PC-8201A' if nec else 'Model 100'}, then in BASIC: "
-                 + z100co.start_line(org, nec))
+        self.say(f"  Copy Z100.CO and Z100.BA to the {'PC-8201A' if nec else 'Model 100'} and pick "
+                 "Z100.BA in the menu, or in BASIC: " + z100co.start_line(org, nec))
 
 
 def main() -> int:

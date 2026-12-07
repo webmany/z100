@@ -457,6 +457,429 @@ tbufsize equ 250
 ;BASIC "CALL coorg" starts here
 coentry:
     jmp cosetup
+
+;startup code: tpinit and what only
+; it calls, run once (the first start).
+; Then the buffers z100 lays out below
+; its code (screen copy, history, ...,
+; Z-machine stack) may cover it, which
+; leaves more RAM for the story cache;
+; tpcan says whether it is still there
+; for a second CALL.
+tpsu:
+
+;finds the drive and reads the story
+; disk's header (on the first start)
+tpinit:
+    xra a
+    sta tpnosk
+    sta tptry
+    sta tpslen  ;no split story seen
+    lxi h,rsmode ;19200 baud, 8N1
+    if pc8201
+    lxi b,00ffh ;RTS, DTR on; 8 bits
+    else
+    stc         ;RS-232, not modem
+    endif
+    call inzcom
+    xra a
+    sta xonflg  ;binary data
+    if pc8201
+    mvi a,'N'
+    sta rsshift ;no SI/SO
+    endif
+    call tpm1
+    lxi h,5000
+    call sdrain
+    ;a .Z3 file on a drive that seeks
+    call tpfile
+    rnc
+    ;a story split into 512-byte files
+    call tpsplit
+    rnc
+    ;a TPDD2 answers a version request
+    lxi h,tpver
+    call spkt
+    call sgetq
+    jc tpis1
+    cpi 14h
+    jnz tpnod
+    lxi h,tpkt
+    mvi b,1
+    call srecv
+    lda tpkt    ;length
+    inr a       ;and checksum
+    mov b,a
+tpvlp:
+    call sget
+    jc tpnod
+    dcr b
+    jnz tpvlp
+    mvi a,0ffh
+    sta tprec
+    mvi a,2
+    jmp tphdr
+tpis1:
+    ;no answer: a TPDD1, to FDC mode
+    lxi h,tpfdc
+    call spkt
+    lxi h,5000
+    call sdrain
+    mvi a,1
+tphdr:
+    sta tptype
+    ;slot 0: the disk's header
+    lhld tpbuf
+    xchg
+    lxi h,0
+    call tpread
+    lhld tpbuf
+    lxi d,tpmagic
+    mvi b,8
+tpmlp:
+    ldax d
+    cmp m
+    jnz tpnotz
+    inx d
+    inx h
+    dcr b
+    jnz tpmlp
+    lxi d,tpname
+    lxi b,5
+    call memcopy
+    mov a,m ;format version
+    cpi 1
+    jnz tpnotz
+    inx h
+    mov d,m ;story pages (big-endian)
+    inx h
+    mov e,m
+    xchg
+    shld tpnpg
+    xra a
+    sta tpnosk
+    ei
+    ret
+tpmagic: db 'Z100TPDD'
+tpver: db 23h,0 ;TPDD2: version
+tpfdc: db 08h,0 ;TPDD1: FDC mode
+
+;file mode. tpbuf holds: replies at
+; +0, the Dir packet at +144 (name at
+; +146), page 0 at +256
+;tries file mode: finds the first .Z3
+; file, opens it, checks that Seek
+; works (offset 64 read two ways)
+;outpar: carry set if it can't be used
+tpfile:
+    ;blank name: find first (1), next (2)
+    lhld tpbuf
+    lxi d,146
+    dad d
+    mvi b,24
+tpfbl:
+    mvi m,' '
+    inx h
+    dcr b
+    jnz tpfbl
+    mvi c,1
+tpflp:
+    call tpdir
+    lhld tpbuf
+    mov a,m
+    cpi 11h
+    jnz tpfno ;error reply: no files
+    inx h
+    inx h
+    mov a,m
+    cpi '!'
+    jc tpfno  ;blank: end of the list
+    push h
+    lxi d,6
+    dad d
+    mov a,m
+    cpi '.'
+    jnz tpfnx
+    inx h
+    mov a,m
+    ani 0dfh
+    cpi 'Z'
+    jnz tpfnx
+    inx h
+    mov a,m
+    cpi '3'
+tpfnx:
+    pop h
+    jz tpffnd
+    ;not a .Z3: maybe split mode's piece
+    ; 00 (the first one seen), so that
+    ; tpsplit needn't list them again
+    lda tpslen
+    ora a
+    cz tpsnm
+    mvi c,2
+    jmp tpflp
+tpffnd:
+    ;found: its name into the packet, 5
+    ; chars as the game's name
+    push h
+    lxi d,tpname
+    lxi b,5
+    call memcopy
+    pop h
+    xchg
+    lhld tpbuf
+    lxi b,146
+    dad b
+    xchg
+    lxi b,24
+    call memcopy
+    ;reference it, open it to read
+    mvi c,0
+    call tpdir
+    lhld tpbuf
+    mov a,m
+    cpi 11h
+    jnz tpfno
+    lxi h,tpopen
+    call spkt
+    lhld tpbuf
+    call rpkt
+    lhld tpbuf
+    inx h
+    inx h
+    mov a,m
+    ora a
+    jnz tpfno
+    ;page 0 at +256 (offsets 0-255)
+    mvi a,3
+    sta tptype
+    lhld tpbuf
+    inr h
+    xchg
+    lxi h,0
+    mvi a,0
+    call tpfsk
+    jc tpfbad
+    call tpf128
+    ;offset 64 again, compare 64 bytes
+    lxi h,0
+    mvi a,64
+    call tpfsk
+    jc tpfbad
+    lhld tpbuf
+    lxi d,128
+    dad d
+    xchg
+    call tpf128
+    lhld tpbuf
+    lxi d,128
+    dad d
+    xchg
+    lhld tpbuf
+    lxi b,(256 + 64)
+    dad b
+    mvi b,64
+tpfcmp:
+    ldax d
+    cmp m
+    jnz tpfbad
+    inx d
+    inx h
+    dcr b
+    jnz tpfcmp
+    lxi h,512 ;story pages: the most
+    shld tpnpg
+    ei
+    ora a
+    ret
+tpfbad:
+    ;it can't seek: close it
+    mvi a,1
+    sta tpnosk
+    call tpfcls
+tpfno:
+    ei
+    xra a
+    sta tptype
+    stc
+    ret
+
+;Dir request, search form c, name at
+; tpbuf+146; reply at tpbuf
+tpdir:
+    lhld tpbuf
+    lxi d,144
+    dad d
+    mvi m,00h ;Dir
+    inx h
+    mvi m,26
+    lxi d,25
+    dad d
+    mvi m,'F'
+    inx h
+    mov m,c
+    lhld tpbuf
+    lxi d,144
+    dad d
+    call spkt
+    lhld tpbuf
+    jmp rpkt
+
+;split mode (tptype 4): the story in
+; 512-byte pieces, plain files any TPDD
+; file server has (no Seek, no sectors):
+; PPPP00.DO, PPPP01.DO, ... with a 1-4
+; char prefix and the piece number in
+; hex (tools/z100disk.py --split). A
+; piece is read from its start, so the
+; open piece and position are kept and
+; reading on from there is cheap.
+;finds piece 00 (tpfile's walk may
+; have; tpbuf as in tpfile), checks it
+; starts a version 3 story
+;outpar: carry set if there's none
+tpsplit:
+    lda tpslen
+    ora a
+    jnz tpsfd
+    lhld tpbuf
+    lxi d,146
+    dad d
+    mvi b,24
+tpsbl:
+    mvi m,' '
+    inx h
+    dcr b
+    jnz tpsbl
+    mvi c,1
+tpslp:
+    call tpdir
+    lhld tpbuf
+    mov a,m
+    cpi 11h
+    jnz tpsno ;error reply: no files
+    inx h
+    inx h
+    mov a,m
+    cpi '!'
+    jc tpsno  ;blank: end of the list
+    call tpsnm
+    mvi c,2
+    jnz tpslp
+tpsfd:
+    ;game name: the prefix, spaces after
+    lxi h,tpname
+    mvi b,5
+tpsns:
+    mvi m,' '
+    inx h
+    dcr b
+    jnz tpsns
+    lda tpslen
+    mov c,a
+    mvi b,0
+    lxi h,tpspre
+    lxi d,tpname
+    call memcopy
+    mvi a,4
+    sta tptype
+    mvi a,0ffh
+    sta tpcur
+    ;story bytes 0-127 to tpbuf+256
+    lhld tpbuf
+    inr h
+    xchg
+    lxi b,0
+    call tpsto
+    push d
+    call tpf128
+    pop h
+    mov a,m
+    cpi 3 ;version 3
+    jnz tpsbad
+    lxi h,tppos
+    inr m
+    lxi h,512 ;story pages: the most
+    shld tpnpg
+    xra a
+    sta tpnosk
+    ei
+    ret
+tpsbad:
+    call tpfcls
+tpsno:
+    ei
+    xra a
+    sta tptype
+    stc
+    ret
+
+;z if hl -> a Dir name "PPPP00.DO"
+; (stem of 3-6 chars ending in 00);
+; then keeps the prefix in tpspre and
+; tpslen
+;PRESERVES hl
+tpsnm:
+    push h
+    lxi d,6
+    dad d
+    mov a,m
+    cpi '.'
+    jnz tpsnx
+    inx h
+    mov a,m
+    ani 0dfh
+    cpi 'D'
+    jnz tpsnx
+    inx h
+    mov a,m
+    ani 0dfh
+    cpi 'O'
+    jnz tpsnx
+    ;the stem's last char: 6 chars less
+    ; trailing spaces
+    pop h
+    push h
+    lxi d,5
+    dad d
+    mvi b,6
+tpsnl:
+    mov a,m
+    cpi ' '
+    jnz tpsnd
+    dcx h
+    dcr b
+    jnz tpsnl
+tpsnd:
+    cpi '0'
+    jnz tpsnx
+    dcx h
+    mov a,m
+    cpi '0'
+    jnz tpsnx
+    mov a,b
+    sui 2
+    jz tpsnx ;no prefix
+    jc tpsnx
+    sta tpslen
+    mov c,a
+    mvi b,0
+    pop h
+    push h
+    lxi d,tpspre
+    call memcopy
+    pop h
+    xra a ;z
+    ret
+tpsnx:
+    pop h
+    ori 1 ;nz
+    ret
+
+tpcan: dw 05aa5h ;0 once the startup
+                 ; code has been used
+tpsuend:
     else
     org 0
     
@@ -619,7 +1042,16 @@ memcopy:
 cosetup:
     xra a
     sta tptype
-    jmp setup2
+    sta tpnosk
+    ;its startup code is gone once z100
+    ; has run: load Z100.CO again
+    lhld tpcan
+    lxi d,05aa5h
+    call cmp16
+    jz setup2
+    lxi h,tpmagn
+    jmp tperr
+tpmagn: db 'Load Z100.CO again to play',0
     else
 ;setup routine - from reset
 ; get here using BASIC CALL 63012
@@ -679,6 +1111,10 @@ restart:
     lda tptype
     ana a
     cz tpinit
+    ;the buffers may cover tpinit's code
+    ; from here on
+    lxi h,0
+    shld tpcan
     ;story page 0 (slot 1)
     lhld tpbuf
     xchg
@@ -719,6 +1155,17 @@ restart:
     ;set up ram pointers
     lhld strspc
     xchg
+    if tpdd
+    ;the buffers below may cover the
+    ; startup code (tpsu) if nothing is
+    ; between it and BASIC's string space
+    ; (CLEAR 0,coorg)
+    lxi h,coorg
+    call cmp16
+    jnz rpstr
+    lxi d,tpsuend
+rpstr:
+    endif
     if tpdd
     ;the code is already in RAM
     lxi h,ramfuncsromcopystart
@@ -9082,102 +9529,6 @@ sddt:
     pop b
     ret
 
-;finds the drive and reads the story
-; disk's header (on the first start)
-tpinit:
-    xra a
-    sta tpnosk
-    sta tptry
-    sta tpslen  ;no split story seen
-    lxi h,rsmode ;19200 baud, 8N1
-    if pc8201
-    lxi b,00ffh ;RTS, DTR on; 8 bits
-    else
-    stc         ;RS-232, not modem
-    endif
-    call inzcom
-    xra a
-    sta xonflg  ;binary data
-    if pc8201
-    mvi a,'N'
-    sta rsshift ;no SI/SO
-    endif
-    call tpm1
-    lxi h,5000
-    call sdrain
-    ;a .Z3 file on a drive that seeks
-    call tpfile
-    rnc
-    ;a story split into 512-byte files
-    call tpsplit
-    rnc
-    ;a TPDD2 answers a version request
-    lxi h,tpver
-    call spkt
-    call sgetq
-    jc tpis1
-    cpi 14h
-    jnz tpnod
-    lxi h,tpkt
-    mvi b,1
-    call srecv
-    lda tpkt    ;length
-    inr a       ;and checksum
-    mov b,a
-tpvlp:
-    call sget
-    jc tpnod
-    dcr b
-    jnz tpvlp
-    mvi a,0ffh
-    sta tprec
-    mvi a,2
-    jmp tphdr
-tpis1:
-    ;no answer: a TPDD1, to FDC mode
-    lxi h,tpfdc
-    call spkt
-    lxi h,5000
-    call sdrain
-    mvi a,1
-tphdr:
-    sta tptype
-    ;slot 0: the disk's header
-    lhld tpbuf
-    xchg
-    lxi h,0
-    call tpread
-    lhld tpbuf
-    lxi d,tpmagic
-    mvi b,8
-tpmlp:
-    ldax d
-    cmp m
-    jnz tpnotz
-    inx d
-    inx h
-    dcr b
-    jnz tpmlp
-    lxi d,tpname
-    lxi b,5
-    call memcopy
-    mov a,m ;format version
-    cpi 1
-    jnz tpnotz
-    inx h
-    mov d,m ;story pages (big-endian)
-    inx h
-    mov e,m
-    xchg
-    shld tpnpg
-    xra a
-    sta tpnosk
-    ei
-    ret
-tpmagic: db 'Z100TPDD'
-tpver: db 23h,0 ;TPDD2: version
-tpfdc: db 08h,0 ;TPDD1: FDC mode
-
 ;reads 256-byte slot hl into de,
 ; trying 4 times
 ;MAY DESTROY ALL REGS
@@ -9337,168 +9688,7 @@ tp2frg:
     pop b
     ret
 
-;file mode. tpbuf holds: replies at
-; +0, the Dir packet at +144 (name at
-; +146), page 0 at +256
-;tries file mode: finds the first .Z3
-; file, opens it, checks that Seek
-; works (offset 64 read two ways)
-;outpar: carry set if it can't be used
-tpfile:
-    ;blank name: find first (1), next (2)
-    lhld tpbuf
-    lxi d,146
-    dad d
-    mvi b,24
-tpfbl:
-    mvi m,' '
-    inx h
-    dcr b
-    jnz tpfbl
-    mvi c,1
-tpflp:
-    call tpdir
-    lhld tpbuf
-    mov a,m
-    cpi 11h
-    jnz tpfno ;error reply: no files
-    inx h
-    inx h
-    mov a,m
-    cpi '!'
-    jc tpfno  ;blank: end of the list
-    push h
-    lxi d,6
-    dad d
-    mov a,m
-    cpi '.'
-    jnz tpfnx
-    inx h
-    mov a,m
-    ani 0dfh
-    cpi 'Z'
-    jnz tpfnx
-    inx h
-    mov a,m
-    cpi '3'
-tpfnx:
-    pop h
-    jz tpffnd
-    ;not a .Z3: maybe split mode's piece
-    ; 00 (the first one seen), so that
-    ; tpsplit needn't list them again
-    lda tpslen
-    ora a
-    cz tpsnm
-    mvi c,2
-    jmp tpflp
-tpffnd:
-    ;found: its name into the packet, 5
-    ; chars as the game's name
-    push h
-    lxi d,tpname
-    lxi b,5
-    call memcopy
-    pop h
-    xchg
-    lhld tpbuf
-    lxi b,146
-    dad b
-    xchg
-    lxi b,24
-    call memcopy
-    ;reference it, open it to read
-    mvi c,0
-    call tpdir
-    lhld tpbuf
-    mov a,m
-    cpi 11h
-    jnz tpfno
-    lxi h,tpopen
-    call spkt
-    lhld tpbuf
-    call rpkt
-    lhld tpbuf
-    inx h
-    inx h
-    mov a,m
-    ora a
-    jnz tpfno
-    ;page 0 at +256 (offsets 0-255)
-    mvi a,3
-    sta tptype
-    lhld tpbuf
-    inr h
-    xchg
-    lxi h,0
-    mvi a,0
-    call tpfsk
-    jc tpfbad
-    call tpf128
-    ;offset 64 again, compare 64 bytes
-    lxi h,0
-    mvi a,64
-    call tpfsk
-    jc tpfbad
-    lhld tpbuf
-    lxi d,128
-    dad d
-    xchg
-    call tpf128
-    lhld tpbuf
-    lxi d,128
-    dad d
-    xchg
-    lhld tpbuf
-    lxi b,(256 + 64)
-    dad b
-    mvi b,64
-tpfcmp:
-    ldax d
-    cmp m
-    jnz tpfbad
-    inx d
-    inx h
-    dcr b
-    jnz tpfcmp
-    lxi h,512 ;story pages: the most
-    shld tpnpg
-    ei
-    ora a
-    ret
-tpfbad:
-    ;it can't seek: close it
-    mvi a,1
-    sta tpnosk
-    call tpfcls
-tpfno:
-    ei
-    xra a
-    sta tptype
-    stc
-    ret
 tpopen: db 01h,1,3 ;open to read
-
-;Dir request, search form c, name at
-; tpbuf+146; reply at tpbuf
-tpdir:
-    lhld tpbuf
-    lxi d,144
-    dad d
-    mvi m,00h ;Dir
-    inx h
-    mvi m,26
-    lxi d,25
-    dad d
-    mvi m,'F'
-    inx h
-    mov m,c
-    lhld tpbuf
-    lxi d,144
-    dad d
-    call spkt
-    lhld tpbuf
-    jmp rpkt
 
 ;closes the file (reply not needed)
 tpfcls:
@@ -9612,157 +9802,6 @@ tpfrd:
     jc tpderr
     call tpf128
     jmp tpf128
-
-;split mode (tptype 4): the story in
-; 512-byte pieces, plain files any TPDD
-; file server has (no Seek, no sectors):
-; PPPP00.DO, PPPP01.DO, ... with a 1-4
-; char prefix and the piece number in
-; hex (tools/z100disk.py --split). A
-; piece is read from its start, so the
-; open piece and position are kept and
-; reading on from there is cheap.
-;finds piece 00 (tpfile's walk may
-; have; tpbuf as in tpfile), checks it
-; starts a version 3 story
-;outpar: carry set if there's none
-tpsplit:
-    lda tpslen
-    ora a
-    jnz tpsfd
-    lhld tpbuf
-    lxi d,146
-    dad d
-    mvi b,24
-tpsbl:
-    mvi m,' '
-    inx h
-    dcr b
-    jnz tpsbl
-    mvi c,1
-tpslp:
-    call tpdir
-    lhld tpbuf
-    mov a,m
-    cpi 11h
-    jnz tpsno ;error reply: no files
-    inx h
-    inx h
-    mov a,m
-    cpi '!'
-    jc tpsno  ;blank: end of the list
-    call tpsnm
-    mvi c,2
-    jnz tpslp
-tpsfd:
-    ;game name: the prefix, spaces after
-    lxi h,tpname
-    mvi b,5
-tpsns:
-    mvi m,' '
-    inx h
-    dcr b
-    jnz tpsns
-    lda tpslen
-    mov c,a
-    mvi b,0
-    lxi h,tpspre
-    lxi d,tpname
-    call memcopy
-    mvi a,4
-    sta tptype
-    mvi a,0ffh
-    sta tpcur
-    ;story bytes 0-127 to tpbuf+256
-    lhld tpbuf
-    inr h
-    xchg
-    lxi b,0
-    call tpsto
-    push d
-    call tpf128
-    pop h
-    mov a,m
-    cpi 3 ;version 3
-    jnz tpsbad
-    lxi h,tppos
-    inr m
-    lxi h,512 ;story pages: the most
-    shld tpnpg
-    xra a
-    sta tpnosk
-    ei
-    ret
-tpsbad:
-    call tpfcls
-tpsno:
-    ei
-    xra a
-    sta tptype
-    stc
-    ret
-
-;z if hl -> a Dir name "PPPP00.DO"
-; (stem of 3-6 chars ending in 00);
-; then keeps the prefix in tpspre and
-; tpslen
-;PRESERVES hl
-tpsnm:
-    push h
-    lxi d,6
-    dad d
-    mov a,m
-    cpi '.'
-    jnz tpsnx
-    inx h
-    mov a,m
-    ani 0dfh
-    cpi 'D'
-    jnz tpsnx
-    inx h
-    mov a,m
-    ani 0dfh
-    cpi 'O'
-    jnz tpsnx
-    ;the stem's last char: 6 chars less
-    ; trailing spaces
-    pop h
-    push h
-    lxi d,5
-    dad d
-    mvi b,6
-tpsnl:
-    mov a,m
-    cpi ' '
-    jnz tpsnd
-    dcx h
-    dcr b
-    jnz tpsnl
-tpsnd:
-    cpi '0'
-    jnz tpsnx
-    dcx h
-    mov a,m
-    cpi '0'
-    jnz tpsnx
-    mov a,b
-    sui 2
-    jz tpsnx ;no prefix
-    jc tpsnx
-    sta tpslen
-    mov c,a
-    mvi b,0
-    pop h
-    push h
-    lxi d,tpspre
-    call memcopy
-    pop h
-    xra a ;z
-    ret
-tpsnx:
-    pop h
-    ori 1 ;nz
-    ret
 
 ;split mode: slot hl (page hl-1) to de
 ; (piece = page/2, chunk = page mod 2

@@ -1,0 +1,13 @@
+{
+  "name": "Leather Goddesses of Phobos r59: opening moves (make LGOP=path test-lgop)",
+  "rex": {"install": ["../build/rex/LGOP?.bx"], "start": "LGOP0", "via": "direct"},
+  "speed": "max",
+  "more": " ",
+  "status_line": true,
+  "prompt": ">",
+  "type": [{"text": "\n", "after": "key to begin!"},
+           "northwest\n", "wait\n", "wait\n", "wait\n", "look\n", "inventory\n",
+           "wait\n", "wait\n", "wait\n", "look\n"],
+  "expect": "leather.expected",
+  "timeout": 120
+}

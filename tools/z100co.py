@@ -21,7 +21,9 @@ and writes a .CO file (load address, length, entry address, then the code).
 Load it with
     CLEAR 0,<address>: LOADM "Z100": KILL "Z100.CO": CALL <address>
 (BLOAD and EXEC instead of LOADM and CALL on the PC-8201A)
-(the address is printed, and the README explains it).
+(the address is printed, and the README explains it), or pick Z100.BA in
+the main menu: a one-line BASIC program, written next to the .CO, that
+does the same.
 """
 
 from __future__ import annotations
@@ -69,6 +71,35 @@ def start_line(org: int, pc8201: bool = False) -> str:
     return f'CLEAR 0,{org}: {load} "Z100": KILL "Z100.CO": {call} {org}'
 
 
+def _nec_number(n: int) -> bytes:
+    """A whole number as the PC-8201A's BASIC stores it in a program line:
+    11h-1Ah for 0-9, 1Ch and 2 bytes up to 32767, else 1Dh and a 4-byte
+    Microsoft single (mantissa low to high, sign bit clear, then exponent)."""
+    if n < 10:
+        return bytes([0x11 + n])
+    if n < 32768:
+        return b"\x1c" + n.to_bytes(2, "little")
+    e = n.bit_length()
+    m = (n << (24 - e)) & 0x7FFFFF
+    return b"\x1d" + m.to_bytes(3, "little") + bytes([0x80 + e])
+
+
+def loader_ba(org: int, pc8201: bool = False) -> bytes:
+    """Z100.BA: start_line as line 10 of a tokenized BASIC program, as the
+    machine's BASIC keeps it in RAM (and TS-DOS and the like store it):
+    each line is the address of the next (as loaded at 8001h; BASIC fixes
+    these up), the line number, the tokens and a 0, and the program ends
+    with a 0 address."""
+    if pc8201:  # CLEAR 92h, BLOAD C0h, KILL CFh, EXEC BCh; numbers in binary
+        body = (b"\x92 " + _nec_number(0) + b"," + _nec_number(org) + b':\xc0"Z100":\xcf"Z100.CO":\xbc '
+                + _nec_number(org))
+    else:  # CLEAR A7h, LOAD 9Bh (+M), KILL BDh, CALL B9h; numbers in ASCII
+        body = (b"\xa7 0," + str(org).encode() + b':\x9bM"Z100":\xbd"Z100.CO":\xb9 '
+                + str(org).encode())
+    line = (10).to_bytes(2, "little") + body + b"\0"
+    return (0x8001 + 2 + len(line)).to_bytes(2, "little") + line + b"\0\0"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("src", nargs="?", default="src/z100.asm")
@@ -87,11 +118,14 @@ def main() -> int:
         return 1
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     open(args.out, "wb").write(co_file(org, code))
+    ba = os.path.join(os.path.dirname(args.out), "Z100.BA")
+    open(ba, "wb").write(loader_ba(org, bool(defines.get("pc8201"))))
     if args.lst:
         open(args.lst, "w").write("\n".join(listing) + "\n")
     machine = "PC-8201A" if defines.get("pc8201") else "Model 100"
     print(f"{args.out}: {len(code)} bytes at {org:04X}h; on the {machine}:")
     print(f"  {start_line(org, bool(defines.get('pc8201')))}")
+    print(f"  (or copy {ba} too and pick Z100.BA in the menu)")
     return 0
 
 

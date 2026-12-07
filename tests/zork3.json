@@ -1,0 +1,12 @@
+{
+  "name": "Zork III r17: opening moves (make ZORK3=path test-zork3)",
+  "rex": {"install": ["../build/rex/ZORK3?.bx"], "start": "ZORK30", "via": "direct"},
+  "speed": "max",
+  "more": " ",
+  "status_line": true,
+  "status": "Creepy Crawl  Score:0  Moves:7",
+  "prompt": ">",
+  "type": ["look\n", "inventory\n", "turn on lamp\n", "south\n", "look\n", "south\n", "inventory\n"],
+  "expect": "zork3.expected",
+  "timeout": 60
+}

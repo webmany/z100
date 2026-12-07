@@ -33,7 +33,9 @@ A test is a JSON file (paths are relative to it):
         {"text": "BASIC\\n", "until": "Ok", "timeout": 15},
         "RUN \\"ZM\\"\\n"                      # a plain string just waits type_wait secs
       ],
-      "type_wait": 2,
+      "type_wait": 2,                          # an entry {"text": ..., "after": "TEXT"}
+                                               #   is typed once TEXT shows, not at
+                                               #   the prompt
       "more": " ",                             # key to send whenever "[more]" shows
       "prompt": ">",                           # wait for this input prompt (last
                                                #   non-blank row) before each "type"
@@ -78,7 +80,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
-from vt import DEFAULT_PORT, VirtualT, VTError, make_sandbox  # noqa: E402
+from vt import DEFAULT_PORT, RIGHT, VirtualT, VTError, make_sandbox  # noqa: E402
 
 RIGHT, ENTER, TAB = "\x1c", "\n", "\t"
 
@@ -137,9 +139,10 @@ class Runner:
         if not self.vt.wait_for(lambda: any(text in r for r in self.vt.screen_ram()), secs):
             raise VTError(f"{what}: {text!r} never appeared; screen={self.vt.screen_ram()}")
 
-    def wait_prompt(self, prompt: str, secs: float) -> None:
+    def wait_prompt(self, prompt: str, secs: float, anywhere: bool = False) -> None:
         """Wait until the game is waiting for input: the last non-blank row is
-        exactly `prompt`. Presses the "more" key at any [more] on the way."""
+        exactly `prompt` (or, with anywhere, some row contains it). Presses
+        the "more" key at any [more] on the way."""
         more = self.spec.get("more")
 
         def ready() -> bool:
@@ -147,6 +150,8 @@ class Runner:
             if rows and rows[-1].strip() == "[more]" and more is not None:
                 self.vt.type_text(more)
                 return False
+            if anywhere:
+                return any(prompt in r for r in rows)
             return bool(rows) and rows[-1].rstrip() == prompt
 
         if not self.vt.wait_for(ready, secs):
@@ -216,6 +221,14 @@ class Runner:
         org = int.from_bytes(open(co, "rb").read()[:2], "little")
         vt.load(co)
         vt.pump(1.5)
+        if tp.get("menu"):
+            # the README's other way: pick Z100.BA (written next to the .CO)
+            # in the main menu
+            vt.load(os.path.join(os.path.dirname(co), "Z100.BA"))
+            self.until("Z100.BA", 20, "menu after loading Z100.BA")
+            vt.pump(1.5)
+            self.menu_select("Z100.BA")
+            return
         self.basic()
         nec = vt.model == "pc8201"  # its BASIC says BLOAD and EXEC
         for line in ("CLS", f"CLEAR 0,{org}", 'BLOAD "Z100"' if nec else 'LOADM "Z100"', 'KILL "Z100.CO"'):
@@ -227,6 +240,17 @@ class Runner:
             vt.type_text("CLS\n" if line != "CLS" else "")
             vt.pump(0.5)
         vt.type_text(f"{'EXEC' if nec else 'CALL'} {org}\n")
+
+    def menu_select(self, name: str) -> None:
+        """Move the main menu's cursor to file `name` and press Enter (the
+        menu lists 4 entries of 10 columns per row, from the second row)."""
+        rows = self.vt.screen_ram()
+        for r, row in enumerate(rows[1:-1]):
+            c = row.find(name)
+            if c >= 0:
+                self.vt.type_text(RIGHT * (r * 4 + c // 10) + "\n")
+                return
+        raise VTError(f"{name} isn't in the menu; screen={rows}")
 
     def run(self, m100_dir: str | None) -> bool:
         vt, spec, base = self.vt, self.spec, self.base
@@ -262,14 +286,23 @@ class Runner:
             self.start_rex(spec["rex"], m100_dir)
         if spec.get("tpdd"):
             self.start_tpdd(spec["tpdd"])
+        t_go = time.monotonic()  # the start command has been typed
+        t_first = None
         prompt = spec.get("prompt")
         for item in spec.get("type", []):
             item = {"text": item} if isinstance(item, str) else item
-            if prompt is not None:
+            if t_first is None and prompt is not None and not item.get("after"):
+                self.wait_prompt(prompt, spec.get("prompt_timeout", 60))
+                t_first = time.monotonic()
+            if item.get("after"):
+                # typed once this shows instead of the prompt (a game's
+                # "press RETURN to begin", say)
+                self.wait_prompt(item["after"], spec.get("prompt_timeout", 60), anywhere=True)
+            elif prompt is not None:
                 self.wait_prompt(prompt, spec.get("prompt_timeout", 60))
             before = vt.screen_ram()
             text = item["text"]
-            if prompt is not None and text.endswith("\n") and text.strip():
+            if prompt is not None and not item.get("after") and text.endswith("\n") and text.strip():
                 # type the command, wait for its echo, then press Enter, as a
                 # person would: with the Enter already queued, a long reply can
                 # scroll the command off between two snapshots
@@ -283,6 +316,13 @@ class Runner:
                 vt.wait_for(lambda: vt.screen_ram() != before, 10)
             self.until(item.get("until"), item.get("timeout", spec.get("type_wait", 2)),
                        f"typing {item['text']!r}")
+        if spec.get("timing") and t_first is not None:
+            # wait for the last command's answer too, then report
+            vt.wait_for(lambda: vt.screen_ram() != before, 10)
+            self.wait_prompt(prompt, spec.get("prompt_timeout", 60))
+            n = len(spec.get("type", []))
+            print(f"  timing: {t_first - t_go:.1f}s from start to the first prompt, "
+                  f"{time.monotonic() - t_first:.1f}s for {n} commands (typing included)")
         if spec.get("keys"):
             vt.keys(*spec["keys"])
 
@@ -336,6 +376,10 @@ def run_test(path: str, args) -> bool:
     spec = json.load(open(path))
     if args.co and spec.get("tpdd"):
         spec["tpdd"]["co"] = os.path.abspath(args.co)
+    if args.timing:
+        spec["timing"] = True
+    if args.real_speed:
+        spec.pop("speed", None)
     if not args.status_line:
         spec.pop("status_line", None)
         spec.pop("status", None)
@@ -372,6 +416,11 @@ def run_test(path: str, args) -> bool:
                     drive.stop()
     except VTError as e:
         print(f"ERROR  {spec.get('name', path)}: {e}")
+        history = getattr(getattr(vt, "screen", None), "history", None)
+        if history:
+            print("  transcript seen:")
+            for line in history[-40:]:
+                print("    :" + line)
         return False
     finally:
         if args.log:
@@ -387,6 +436,10 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--launch", action=argparse.BooleanOptionalAction, default=True,
                     help="start a sandboxed VirtualT per test (default) or attach to a running one")
+    ap.add_argument("--timing", action="store_true",
+                    help="print the time to the first prompt and for the typed commands")
+    ap.add_argument("--real-speed", action="store_true",
+                    help="run at the real machine's speed even if the test says max")
     ap.add_argument("--keep", action="store_true", help="leave each launched VirtualT running")
     ap.add_argument("--log", help="append the raw socket log here")
     ap.add_argument("--model", choices=["m100", "m102", "pc8201", "t200"], default="m100",
