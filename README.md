@@ -61,10 +61,12 @@ files open with Python.)
    next. If blocks with the same name are already in the folder, it asks
    before replacing them and removes leftover extra blocks.
 
-For a TPDD, the machine is the Model 100 / Tandy 102 or the PC-8201A, and **TPDD** picks a
-TPDD1 story disk, a TPDD2 story disk, or a plain `.Z3` file for a TPDD
-emulator that can seek. **Package** writes `Z100.CO` and `NAME.pdd1`,
-`NAME.pdd2` or `NAME.Z3`, and shows the BASIC line that starts z100. **Or
+For a TPDD, the machine is the Model 100 / Tandy 102 or the PC-8201A, and
+**TPDD** picks a TPDD1 story disk, a TPDD2 story disk, a plain `.Z3` file
+for a TPDD emulator that can seek, or 512-byte files for a drive that only
+serves files (such as the Backpack Drive). **Package** writes `Z100.CO`
+and `NAME.pdd1`, `NAME.pdd2`, `NAME.Z3` or `NAME00.DO`, `NAME01.DO`, …,
+and shows the BASIC line that starts z100. **Or
 use file** takes a ready-made `Z100.CO` here.
 
 Then load the blocks into REX: see [Loading and starting the
@@ -243,7 +245,21 @@ or use the [packager window](#the-easy-way-the-packager-window) with
    `NAME.Z3` on the drive is the story, read with the TPDD Seek command.
    Real TPDDs don't have Seek, but TPDD emulators on a PC often do. z100
    checks that Seek really works before using it.
-2. **A z100 story disk** made by `tools/z100disk.py` (or `make disk`). A
+2. **The story split into 512-byte files** (split mode), for drives that
+   serve files but can't seek or read sectors, such as the Backpack Drive
+   (an SD card TPDD2). `tools/z100disk.py STORY --name ZORK1 --split DIR`
+   (or `make GAME=... NAME=ZORK1 split`) writes `ZORK00.DO`, `ZORK01.DO`, …
+   up to `ZORKA5.DO` for Zork I's 83K: the first 4 characters of the name,
+   then the piece number in hex. Copy them all to the drive. z100 reads a
+   page by opening its piece and reading forward to it, and keeps the
+   piece open, so reading on from there costs nothing extra. It's slower
+   than the other ways on pages scattered across the story (in tests with
+   an emulated drive, Zork I spent about half again as long waiting on the
+   drive as from a TPDD1 story disk), but needs only the drive's basic file
+   commands. The files are `.DO` so that a
+   Backpack in its usual mode (MT, which shows only `.BA`, `.DO` and `.CO`
+   files) lists them.
+3. **A z100 story disk** made by `tools/z100disk.py` (or `make disk`). A
    TPDD1 file can't be longer than 64K, so the story goes on its own disk in
    z100's layout, read by sector: TPDD1 FDC-mode reads of 256-byte logical
    sectors, or TPDD2 sector-cache reads. The disk holds just the one story,
@@ -260,17 +276,17 @@ a save file or transcript needs room, the cache gives it pages.
 transfer), then in BASIC, using the address `make co` (or the window) prints:
 
 ```basic
-CLEAR 0,51536: LOADM "Z100": KILL "Z100.CO": CALL 51536
+CLEAR 0,50992: LOADM "Z100": KILL "Z100.CO": CALL 50992
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,51232: BLOAD "Z100": KILL "Z100.CO": EXEC 51232
+CLEAR 0,50688: BLOAD "Z100": KILL "Z100.CO": EXEC 50688
 ```
 
 `KILL` removes the file's copy so it doesn't take RAM twice. To play again
-later, `CALL 51536` (`EXEC 51232`) from BASIC, as long as nothing has used
+later, `CALL 50992` (`EXEC 50688`) from BASIC, as long as nothing has used
 that RAM. The address changes when z100 does, so use the one `make co`
 prints.
 

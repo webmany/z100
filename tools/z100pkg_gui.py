@@ -88,7 +88,8 @@ def default_name(path: str) -> str:
 
 
 MACHINES = {"m100": "Model 100/102", "t200": "Tandy 200", "pc8201": "PC-8201A"}
-DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file"}
+DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file",
+          "split": "512-byte files"}
 
 
 def assemble_interp(machine: str, rex49: bool, status: bool) -> bytes:
@@ -326,8 +327,12 @@ class App:
             return
         if self.target.get() == "tpdd":
             ram = (CO_SIZE + i["dynamic"] + RAM_OVERHEAD + MIN_CACHE + 1023) // 1024
-            where = DRIVES[self.drive.get()]
-            lines.append(f"Goes on a {where}; needs about {ram}K of free RAM to play "
+            if self.drive.get() == "split":
+                n = (i["length"] + z100disk.PIECE - 1) // z100disk.PIECE
+                where = f"{n} 512-byte files (for drives that can't seek)"
+            else:
+                where = "a " + DRIVES[self.drive.get()]
+            lines.append(f"Goes on {where}; needs about {ram}K of free RAM to play "
                          "(more RAM caches more of the story).")
         else:
             ram = (i["dynamic"] + RAM_OVERHEAD + 1023) // 1024
@@ -414,7 +419,7 @@ class App:
 
     def package_tpdd(self, name: str, out: str):
         drive = self.drive.get()
-        disk_name = f"{name}.Z3" if drive == "file" else f"{name}.pdd{drive}"
+        disk_name = {"file": f"{name}.Z3", "split": None}.get(drive, f"{name}.pdd{drive}")
         try:
             if self.interp_path.get():
                 with open(self.interp_path.get(), "rb") as fh:
@@ -429,7 +434,9 @@ class App:
                 org, co = assemble_co(self.machine.get(), self.status.get())
                 what = "{}, TPDD, {}".format(MACHINES[self.machine.get()],
                                              "status line" if self.status.get() else "no status line")
-            if drive == "file":
+            if drive == "split":
+                pieces = z100disk.split(self.story, name)
+            elif drive == "file":
                 disk = z100disk.check_story(self.story)
             else:
                 disk = z100disk.image(self.story, name, int(drive))
@@ -439,13 +446,27 @@ class App:
         finally:
             self.root.config(cursor="")
 
-        files = {"Z100.CO": co, disk_name: disk}
-        existing = [fn for fn in files if os.path.exists(os.path.join(out, fn))]
+        if drive == "split":
+            files = dict(pieces, **{"Z100.CO": co})
+            first, last = min(pieces), max(pieces)
+            disk_name = f"{first} … {last}"
+            # pieces of an earlier, longer story with the same prefix go too
+            prefix = first[:-5]
+            stale = [fn for fn in (os.listdir(out) if os.path.isdir(out) else [])
+                     if re.fullmatch(re.escape(prefix) + r"[0-9A-F]{2}\.DO", fn, re.IGNORECASE)]
+        else:
+            files = {"Z100.CO": co, disk_name: disk}
+            stale = []
+        existing = sorted(set(fn for fn in files if os.path.exists(os.path.join(out, fn))) | set(stale))
+        if len(existing) > 4:
+            existing = existing[:3] + [f"and {len(existing) - 3} more"]
         if existing and not messagebox.askyesno(
                 "Replace files?", f"{', '.join(existing)} already in {out}.\nReplace them?"):
             return
         try:
             os.makedirs(out, exist_ok=True)
+            for fn in stale:
+                os.remove(os.path.join(out, fn))
             for fn, data in files.items():
                 with open(os.path.join(out, fn), "wb") as fh:
                     fh.write(data)
@@ -454,7 +475,10 @@ class App:
             return
         self.say(f"{os.path.basename(self.story_path.get())} -> Z100.CO, {disk_name}  ({what})")
         self.say(f"  in {out}")
-        if drive == "file":
+        if drive == "split":
+            self.say(f"  Copy all {len(pieces)} .DO files to the drive (a Backpack Drive's SD "
+                     "card, say), or serve them with tools/tpddemu.py --files.")
+        elif drive == "file":
             self.say(f"  Serve {disk_name} from a TPDD emulator that supports Seek "
                      "(e.g. tools/tpddemu.py --files).")
         else:

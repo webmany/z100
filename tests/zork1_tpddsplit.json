@@ -1,0 +1,20 @@
+{
+  "name": "Zork I r88 from 512-byte story files (Z100.CO split mode)",
+  "more": " ",
+  "status_line": true,
+  "status": "Living Room  Score:10  Moves:7",
+  "prompt": ">",
+  "type": [
+    "open mailbox\n",
+    "south\n",
+    "east\n",
+    "open window\n",
+    "enter house\n",
+    "take bottle\n",
+    "west\n"
+  ],
+  "expect": "zork1.expected",
+  "timeout": 600,
+  "tpdd": {"co": "../build/Z100.CO", "files": "../build/disks/zsplit"},
+  "prompt_timeout": 300
+}

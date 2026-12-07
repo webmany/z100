@@ -30,6 +30,14 @@ Images use the dl2 emulator's formats (github.com/bkw777/dl2):
   .pdd2: 160 records of [12-byte ID][1 byte][1280 data]
 
     z100disk.py STORY.z3 [--name ZORK1] [--drive 1|2] [-o ZORK1.pdd1]
+
+--split DIR instead writes the story as 512-byte files for z100's split
+mode, for drives and emulators that serve files but can't seek or read
+sectors (the Backpack Drive, for one): ZORK00.DO, ZORK01.DO, ... (the first
+4 chars of the name, then the piece number in hex). Copy them all to the
+drive.
+
+    z100disk.py STORY.z3 [--name ZORK1] --split DIR
 """
 
 from __future__ import annotations
@@ -93,14 +101,39 @@ def image(story: bytes, name: str, drive: int) -> bytes:
     return bytes(out)
 
 
+PIECE = 512
+
+
+def split(story: bytes, name: str) -> dict[str, bytes]:
+    """The story as 512-byte pieces: {"ZORK00.DO": bytes 0-511, ...}."""
+    story = check_story(story)
+    prefix = "".join(c for c in name.upper() if c.isalnum())[:4]
+    if not prefix:
+        raise DiskError("the name needs at least one letter or digit")
+    return {f"{prefix}{i:02X}.DO": story[i * PIECE:(i + 1) * PIECE]
+            for i in range((len(story) + PIECE - 1) // PIECE)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("story")
     ap.add_argument("--name", help="game name, up to 5 chars (default: story file name)")
     ap.add_argument("--drive", type=int, choices=(1, 2), default=1, help="TPDD1 (default) or TPDD2")
     ap.add_argument("-o", "--out", help="image file (default NAME.pdd1 / NAME.pdd2)")
+    ap.add_argument("--split", metavar="DIR", help="write 512-byte files for split mode into DIR instead")
     args = ap.parse_args()
     name = (args.name or os.path.basename(args.story).split(".")[0])[:5].upper()
+    if args.split:
+        try:
+            pieces = split(open(args.story, "rb").read(), name)
+        except DiskError as e:
+            print(f"z100disk: {e}", file=sys.stderr)
+            return 1
+        os.makedirs(args.split, exist_ok=True)
+        for fn, data in pieces.items():
+            open(os.path.join(args.split, fn), "wb").write(data)
+        print(f"{args.split}: {len(pieces)} files, {min(pieces)} to {max(pieces)}")
+        return 0
     out = args.out or f"{name}.pdd{args.drive}"
     try:
         img = image(open(args.story, "rb").read(), name, args.drive)

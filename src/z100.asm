@@ -8915,8 +8915,8 @@ tpclose:
     call tpm1
     jmp tpcl2
 tpcl1:
-    cpi 3
-    cz tpfcls
+    cpi 3 ;file and split modes
+    cnc tpfcls
 tpcl2:
     lxi h,2000
     call sdrain
@@ -9088,6 +9088,7 @@ tpinit:
     xra a
     sta tpnosk
     sta tptry
+    sta tpslen  ;no split story seen
     lxi h,rsmode ;19200 baud, 8N1
     if pc8201
     lxi b,00ffh ;RTS, DTR on; 8 bits
@@ -9106,6 +9107,9 @@ tpinit:
     call sdrain
     ;a .Z3 file on a drive that seeks
     call tpfile
+    rnc
+    ;a story split into 512-byte files
+    call tpsplit
     rnc
     ;a TPDD2 answers a version request
     lxi h,tpver
@@ -9199,6 +9203,8 @@ tprd1:
     lda tptype
     cpi 3
     jz tpfrd
+    cpi 4
+    jz tpsrd
     push d
     ;b = sector (slot/5), c = slot mod 5
     mvi b,0ffh
@@ -9377,8 +9383,16 @@ tpflp:
     cpi '3'
 tpfnx:
     pop h
+    jz tpffnd
+    ;not a .Z3: maybe split mode's piece
+    ; 00 (the first one seen), so that
+    ; tpsplit needn't list them again
+    lda tpslen
+    ora a
+    cz tpsnm
     mvi c,2
-    jnz tpflp
+    jmp tpflp
+tpffnd:
     ;found: its name into the packet, 5
     ; chars as the game's name
     push h
@@ -9599,6 +9613,344 @@ tpfrd:
     call tpf128
     jmp tpf128
 
+;split mode (tptype 4): the story in
+; 512-byte pieces, plain files any TPDD
+; file server has (no Seek, no sectors):
+; PPPP00.DO, PPPP01.DO, ... with a 1-4
+; char prefix and the piece number in
+; hex (tools/z100disk.py --split). A
+; piece is read from its start, so the
+; open piece and position are kept and
+; reading on from there is cheap.
+;finds piece 00 (tpfile's walk may
+; have; tpbuf as in tpfile), checks it
+; starts a version 3 story
+;outpar: carry set if there's none
+tpsplit:
+    lda tpslen
+    ora a
+    jnz tpsfd
+    lhld tpbuf
+    lxi d,146
+    dad d
+    mvi b,24
+tpsbl:
+    mvi m,' '
+    inx h
+    dcr b
+    jnz tpsbl
+    mvi c,1
+tpslp:
+    call tpdir
+    lhld tpbuf
+    mov a,m
+    cpi 11h
+    jnz tpsno ;error reply: no files
+    inx h
+    inx h
+    mov a,m
+    cpi '!'
+    jc tpsno  ;blank: end of the list
+    call tpsnm
+    mvi c,2
+    jnz tpslp
+tpsfd:
+    ;game name: the prefix, spaces after
+    lxi h,tpname
+    mvi b,5
+tpsns:
+    mvi m,' '
+    inx h
+    dcr b
+    jnz tpsns
+    lda tpslen
+    mov c,a
+    mvi b,0
+    lxi h,tpspre
+    lxi d,tpname
+    call memcopy
+    mvi a,4
+    sta tptype
+    mvi a,0ffh
+    sta tpcur
+    ;story bytes 0-127 to tpbuf+256
+    lhld tpbuf
+    inr h
+    xchg
+    lxi b,0
+    call tpsto
+    push d
+    call tpf128
+    pop h
+    mov a,m
+    cpi 3 ;version 3
+    jnz tpsbad
+    lxi h,tppos
+    inr m
+    lxi h,512 ;story pages: the most
+    shld tpnpg
+    xra a
+    sta tpnosk
+    ei
+    ret
+tpsbad:
+    call tpfcls
+tpsno:
+    ei
+    xra a
+    sta tptype
+    stc
+    ret
+
+;z if hl -> a Dir name "PPPP00.DO"
+; (stem of 3-6 chars ending in 00);
+; then keeps the prefix in tpspre and
+; tpslen
+;PRESERVES hl
+tpsnm:
+    push h
+    lxi d,6
+    dad d
+    mov a,m
+    cpi '.'
+    jnz tpsnx
+    inx h
+    mov a,m
+    ani 0dfh
+    cpi 'D'
+    jnz tpsnx
+    inx h
+    mov a,m
+    ani 0dfh
+    cpi 'O'
+    jnz tpsnx
+    ;the stem's last char: 6 chars less
+    ; trailing spaces
+    pop h
+    push h
+    lxi d,5
+    dad d
+    mvi b,6
+tpsnl:
+    mov a,m
+    cpi ' '
+    jnz tpsnd
+    dcx h
+    dcr b
+    jnz tpsnl
+tpsnd:
+    cpi '0'
+    jnz tpsnx
+    dcx h
+    mov a,m
+    cpi '0'
+    jnz tpsnx
+    mov a,b
+    sui 2
+    jz tpsnx ;no prefix
+    jc tpsnx
+    sta tpslen
+    mov c,a
+    mvi b,0
+    pop h
+    push h
+    lxi d,tpspre
+    call memcopy
+    pop h
+    xra a ;z
+    ret
+tpsnx:
+    pop h
+    ori 1 ;nz
+    ret
+
+;split mode: slot hl (page hl-1) to de
+; (piece = page/2, chunk = page mod 2
+; times 2)
+tpsrd:
+    dcx h
+    mov a,l
+    ani 1
+    add a
+    mov c,a
+    mov a,h
+    rar ;carry = page bit 8
+    mov a,l
+    rar
+    mov b,a
+    call tpsto
+    call tpf128
+    call tpf128
+    lxi h,tppos
+    inr m
+    inr m
+    ret
+
+;split mode: opens piece b if it isn't
+; the open one (or it's past chunk c),
+; then reads on to 128-byte chunk c
+;PRESERVES de
+tpsto:
+    lda tpcur
+    cmp b
+    jnz tpsop
+    lda tppos
+    cmp c
+    jc tpskp
+    jz tpskp
+tpsop:
+    push d
+    push b
+    mvi a,0ffh
+    sta tpcur
+    ;close whatever is open (a drive
+    ; with nothing open just says so)
+    lxi h,tpclsp
+    call spkt
+    lxi h,tpkt
+    call rpkt
+    pop b
+    push b
+    mov a,b
+    call tpsref
+    jc tpderr ;no such piece
+    lxi h,tpopen
+    call spkt
+    lxi h,tpkt
+    call rpkt
+    lda (tpkt + 2)
+    ora a
+    jnz tpderr
+    pop b
+    pop d
+    mov a,b
+    sta tpcur
+    xra a
+    sta tppos
+tpskp:
+    ;skip chunks up to c (reading them
+    ; into de, which the real read
+    ; then overwrites)
+    lda tppos
+    cmp c
+    rnc
+    push b
+    push d
+    call tpf128
+    pop d
+    pop b
+    lxi h,tppos
+    inr m
+    jmp tpskp
+
+;sends a Dir reference for piece a:
+; "ZZ", 00h, 26, the name "PPPPnn.DO"
+; (stem padded to 6, name to 24), 'F',
+; 0 (reference), checksum
+;outpar: carry set if there's no such
+; file
+tpsref:
+    push psw
+    mvi a,'Z'
+    call sd232c
+    call sd232c
+    mvi c,0 ;sum
+    xra a ;Dir
+    call tpsb
+    mvi a,26
+    call tpsb
+    lxi h,tpspre
+    lda tpslen
+    mov b,a
+tpsrp:
+    mov a,m
+    call tpsb
+    inx h
+    dcr b
+    jnz tpsrp
+    pop psw
+    push psw
+    rrc
+    rrc
+    rrc
+    rrc
+    call tpshx
+    pop psw
+    call tpshx
+    ;spaces to 6 chars, then ".DO"
+    lda tpslen
+    mov b,a
+    mvi a,4
+    sub b
+    jz tpsr2
+    mov b,a
+tpsr1:
+    mvi a,' '
+    call tpsb
+    dcr b
+    jnz tpsr1
+tpsr2:
+    mvi a,'.'
+    call tpsb
+    mvi a,'D'
+    call tpsb
+    mvi a,'O'
+    call tpsb
+    mvi b,15 ;to 24 chars
+tpsr3:
+    mvi a,' '
+    call tpsb
+    dcr b
+    jnz tpsr3
+    mvi a,'F'
+    call tpsb
+    xra a ;reference
+    call tpsb
+    mov a,c
+    cma
+    call sd232c
+    ;reply: 11h, length, name, ...;
+    ; keep the name's first char
+    call sget
+    jc tpnod
+    cpi 11h
+    jnz tpderr
+    call sget
+    jc tpnod
+    mov b,a
+    inr b ;and the checksum
+    call sget
+    jc tpnod
+    sta tpbyte
+    dcr b
+tpsrl:
+    call sget
+    jc tpnod
+    dcr b
+    jnz tpsrl
+    lda tpbyte
+    cpi '!' ;blank name: not found
+    ret
+
+;sends a, adding it to the sum in c
+;PRESERVES b, de, hl
+tpsb:
+    push psw
+    add c
+    mov c,a
+    pop psw
+    jmp sd232c
+
+;sends the low 4 bits of a as a hex
+; digit ('0'-'9', 'A'-'F')
+tpshx:
+    ani 0fh
+    adi 90h
+    daa
+    aci 40h
+    daa
+    jmp tpsb
+
 ;disk errors: in tpread, try again
 ; (from the top, at tpread's stack
 ; level); else message, key, menu
@@ -9622,6 +9974,7 @@ tpfl:
     call sdrain
     mvi a,0ffh
     sta tprec
+    sta tpcur ;split: open it again
     lda tptype
     cpi 1
     jnz tpretry
@@ -10845,7 +11198,12 @@ tpnosk equ (tpsp + 2)  ;1: a .Z3 file,
                        ; but no Seek
 roimg equ (tpnosk + 1) ;story header
                        ; bytes 0-31
-tpvend equ (roimg + 32)
+tpcur equ (roimg + 32) ;split: open
+                       ; piece, FFh none
+tppos equ (tpcur + 1)  ; its next chunk
+tpspre equ (tppos + 1) ; name prefix (4)
+tpslen equ (tpspre + 4); its length
+tpvend equ (tpslen + 1)
     else
 tpvend equ (ramfuncs + 2)
     endif

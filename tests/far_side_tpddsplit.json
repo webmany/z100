@@ -1,0 +1,8 @@
+{
+  "name": "far side: Z100.CO self test from 512-byte story files (split mode)",
+  "tpdd": {"co": "../build/Z100.CO", "files": "../build/disks/split"},
+  "more": " ",
+  "status_line": true,
+  "expect": "far_side.expected",
+  "timeout": 300
+}
