@@ -14,12 +14,13 @@ blocks, or onto a TPDD story disk with Z100.CO (the no-REX version).
 
     python3 tools/z100pkg_gui.py        (Windows: py tools\\z100pkg_gui.py)
 
-Pick the story file, REX or TPDD, the machine (REX) or drive (TPDD), and an
-output folder; the window shows what the story needs (blocks or disk, free
-RAM) and writes NAME0.bx ... for REX, or Z100.CO and NAME.pdd1 / NAME.pdd2 /
-NAME.Z3 for a TPDD. Next to src/z100.asm it assembles the matching
-interpreter itself (no make needed); elsewhere, choose an assembled
-interpreter (.bin for REX, .CO for TPDD).
+Pick the story file, REX or TPDD, the machine, the REX version or TPDD
+drive, and an output folder; the window shows what the story needs (blocks
+or disk, free RAM) and writes NAME0.bx ... for REX, or Z100.CO and
+NAME.pdd1 / NAME.pdd2 / NAME.Z3 for a TPDD (Model 100 / 102 or PC-8201A).
+Next to src/z100.asm it assembles the matching interpreter itself (no make
+needed); elsewhere, choose an assembled interpreter (.bin for REX, .CO for
+TPDD).
 
 Needs Python 3.7+ with Tk (python.org installers for Windows and macOS
 include it; on Linux install python3-tk; Homebrew: brew install python-tk).
@@ -100,11 +101,12 @@ def assemble_interp(machine: str, rex49: bool, status: bool) -> bytes:
     return bytes(mem.get(a, 0) for a in range(0x8000))
 
 
-def assemble_co(status: bool) -> tuple[int, bytes]:
-    """Z100.CO for the Model 100 / Tandy 102: (load address, file bytes)."""
+def assemble_co(machine: str, status: bool) -> tuple[int, bytes]:
+    """Z100.CO for the Model 100 / Tandy 102 or PC-8201A: (load address, file bytes)."""
     import z100co
+    defines = {"statusline": int(status), "pc8201": int(machine == "pc8201")}
     with open(SOURCE, encoding="latin-1") as f:
-        org, code, _lst = z100co.build(f.read(), {"statusline": int(status)})
+        org, code, _lst = z100co.build(f.read(), defines)
     return org, z100co.co_file(org, code)
 
 
@@ -154,7 +156,7 @@ class App:
         ttk.Label(f, text="Story goes on").grid(row=r, column=0, sticky="w", pady=(10, 0))
         row = ttk.Frame(f)
         row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(10, 0))
-        for text, val in (("REX (ROM blocks)", "rex"), ("TPDD disk drive (no REX; Model 100 / 102)", "tpdd")):
+        for text, val in (("REX (ROM blocks)", "rex"), ("TPDD disk drive (no REX; Model 100 / 102 or PC-8201A)", "tpdd")):
             ttk.Radiobutton(row, text=text, value=val, variable=self.target,
                             command=self.target_changed).pack(side="left", padx=(0, 12))
         r += 1
@@ -173,7 +175,7 @@ class App:
             w = ttk.Radiobutton(row, text=text, value=val, variable=self.machine)
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
-            if val != "m100":
+            if val == "t200":  # a T200 RAM bank is too small for Z100.CO
                 self.rex_widgets.append(w)
         ttk.Label(opts, text="REX").grid(row=1, column=0, sticky="w")
         row = ttk.Frame(opts)
@@ -291,7 +293,7 @@ class App:
 
     def target_changed(self):
         tpdd = self.target.get() == "tpdd"
-        if tpdd:
+        if tpdd and self.machine.get() == "t200":
             self.machine.set("m100")
         self.name_note.configure(text="  up to 5 capitals or digits; " + (
             "the disk image is NAME.pdd1 / .pdd2, or the file NAME.Z3" if tpdd
@@ -424,8 +426,9 @@ class App:
             else:
                 self.root.config(cursor="watch")
                 self.root.update_idletasks()
-                org, co = assemble_co(self.status.get())
-                what = "Model 100/102, TPDD, " + ("status line" if self.status.get() else "no status line")
+                org, co = assemble_co(self.machine.get(), self.status.get())
+                what = "{}, TPDD, {}".format(MACHINES[self.machine.get()],
+                                             "status line" if self.status.get() else "no status line")
             if drive == "file":
                 disk = z100disk.check_story(self.story)
             else:
@@ -457,8 +460,10 @@ class App:
         else:
             self.say(f"  Serve {disk_name} with a TPDD emulator (tools/tpddemu.py --image, or dl2), "
                      "or write it to a disk.")
-        self.say(f"  Copy Z100.CO to the Model 100, then in BASIC: "
-                 f"CLEAR 0,{org}: LOADM \"Z100\": KILL \"Z100.CO\": CALL {org}")
+        import z100co
+        nec = self.machine.get() == "pc8201"
+        self.say(f"  Copy Z100.CO to the {'PC-8201A' if nec else 'Model 100'}, then in BASIC: "
+                 + z100co.start_line(org, nec))
 
 
 def main() -> int:

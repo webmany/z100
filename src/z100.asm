@@ -207,6 +207,32 @@ romerafnk equ 42c3h ;ERAFNK
 romsetfnk equ 5ddch ;set f.keys from hl
 romzeros equ 04a3h  ;10 zero bytes
 romplot equ 45eah   ;c at col h, row l
+;RS-232 (main ROM; the same UART as the
+; Model 100's, at C8h/D8h, its data
+; ready on RST 6.5)
+inzcom equ 6f58h ;init the RS-232C
+                 ; port (device 3): H=
+                 ; baud, L=8N1 bits, C=
+                 ; receive mask, B=RTS/
+                 ; DTR bits (port BAh)
+clscom equ 6fa8h ;close
+rcvx equ 6dc2h   ;a = chars waiting, z
+rv232c equ 6dd3h ;a = next char
+sd232c equ 6edeh ;send a (as it is: the
+                 ; SI/SO one is 6EC0h)
+xonflg equ 0fe42h;XON/XOFF on (nonzero)
+rxmask equ 0fe4ch;received bytes are
+                 ; ANDed with this
+rsqcnt equ 0fe45h;ROM receive queue:
+                 ; count, then read index
+rsqbuf equ 0fec4h; its 255 bytes
+rsqlen equ 255
+rsdata equ 0c8h  ;UART data port
+rsmode equ 091ch ;19200 baud, 8N1
+rsshift equ 0f40bh;'S': BASIC's SI/SO
+                 ; mode, which changes
+                 ; received bytes
+maxram equ 0f380h;top of user RAM
     endif
     if t200
 ; ******* MAIN ROM FUNCTIONS ******** ;
@@ -252,6 +278,12 @@ sd232c equ 6e32h ;send a
 xonflg equ 0ff42h;XON/XOFF on (nonzero)
 rxmask equ 0ff8dh;received bytes are
                  ; ANDed with this
+rsqcnt equ 0ff86h;ROM receive queue:
+                 ; count, then read index
+rsqbuf equ 0ff46h; its 64 bytes
+rsqlen equ 64
+rsdata equ 0c8h  ;UART data port
+rsmode equ 091ch ;19200 baud, 8N1
 maxram equ 0f5f0h;top of user RAM
     endif
 
@@ -320,8 +352,8 @@ debug equ 0
 ; MAXRAM.
 tpdd equ 0
 coorg equ 0c000h
-    if (tpdd & (pc8201 + t200))
-    error the TPDD build is for the Model 100 only
+    if (tpdd & t200)
+    error the TPDD build is for the Model 100, 102 and PC-8201A
     endif
 
 ; ******* SYSTEM RAM LOCATIONS ****** ;
@@ -8919,9 +8951,10 @@ sdrain:
 ; off, polling the UART: its data
 ; ready line is RST 6.5, pending in
 ; RIM bit 5, and the byte is read from
-; port C8h. (The ROM's interrupt-driven
-; queue holds only 64 bytes, and its
-; interrupt handlers are slow.) Bytes
+; port C8h. (The Model 100 ROM's
+; interrupt-driven queue holds only 64
+; bytes, and the ROMs' interrupt
+; handlers are slow.) Bytes
 ; already queued come first. Whoever
 ; started a receive turns interrupts
 ; back on (ei) when the reply is done.
@@ -8938,7 +8971,7 @@ sgetq:
 sgw0:
     push h
     di
-    lxi h,0ff86h ;ROM queue count
+    lxi h,rsqcnt ;ROM queue count
     mov a,m
     ora a
     jnz sgq
@@ -8958,7 +8991,7 @@ sgwl:
     stc
     ret
 sgu:
-    in 0c8h
+    in rsdata
 sgok:
     pop h
     pop b
@@ -8968,12 +9001,15 @@ sgq:
     ;take the oldest queued byte
     dcr m
     inx h
-    mov a,m ;read index (FF87h)
+    mov a,m ;read index
     mov c,a
     inr a
-    ani 3fh
+    cpi rsqlen
+    jc sgqi
+    xra a
+sgqi:
     mov m,a
-    lxi h,0ff46h
+    lxi h,rsqbuf
     mvi b,0
     dad b
     mov a,m
@@ -9052,11 +9088,19 @@ tpinit:
     xra a
     sta tpnosk
     sta tptry
-    lxi h,091ch ;19200 baud, 8N1
+    lxi h,rsmode ;19200 baud, 8N1
+    if pc8201
+    lxi b,00ffh ;RTS, DTR on; 8 bits
+    else
     stc         ;RS-232, not modem
+    endif
     call inzcom
     xra a
     sta xonflg  ;binary data
+    if pc8201
+    mvi a,'N'
+    sta rsshift ;no SI/SO
+    endif
     call tpm1
     lxi h,5000
     call sdrain

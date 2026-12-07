@@ -61,7 +61,7 @@ they crash the app.
 
 Usage:
     run_test.py TEST.json [...] [--port 7310] [--no-launch] [--keep] [--log FILE]
-                [--no-status-line] [--model m100|m102|pc8201|t200]
+                [--no-status-line] [--model m100|m102|pc8201|t200] [--co Z100.CO]
 """
 
 from __future__ import annotations
@@ -215,16 +215,18 @@ class Runner:
         co = os.path.join(self.base, tp["co"])
         org = int.from_bytes(open(co, "rb").read()[:2], "little")
         vt.load(co)
-        self.until("Select:", 20, "menu after load")
         vt.pump(1.5)
         self.basic()
-        for line in ("CLS", f"CLEAR 0,{org}", 'LOADM "Z100"', 'KILL "Z100.CO"'):
+        nec = vt.model == "pc8201"  # its BASIC says BLOAD and EXEC
+        for line in ("CLS", f"CLEAR 0,{org}", 'BLOAD "Z100"' if nec else 'LOADM "Z100"', 'KILL "Z100.CO"'):
             vt.type_text(line + "\n")
-            if not vt.wait_for(lambda: [r for r in vt.screen_ram() if r.strip()][-1:] == ["Ok"], 20):
+            # (the PC-8201A shows BASIC's function-key labels on row 8)
+            if not vt.wait_for(lambda: [r for r in vt.screen_ram()
+                                        if r.strip() and not r.startswith('Load "')][-1:] == ["Ok"], 20):
                 raise VTError(f"{line}: no Ok; screen={vt.screen_ram()}")
             vt.type_text("CLS\n" if line != "CLS" else "")
             vt.pump(0.5)
-        vt.type_text(f"CALL {org}\n")
+        vt.type_text(f"{'EXEC' if nec else 'CALL'} {org}\n")
 
     def run(self, m100_dir: str | None) -> bool:
         vt, spec, base = self.vt, self.spec, self.base
@@ -332,6 +334,8 @@ class _Kept:
 
 def run_test(path: str, args) -> bool:
     spec = json.load(open(path))
+    if args.co and spec.get("tpdd"):
+        spec["tpdd"]["co"] = os.path.abspath(args.co)
     if not args.status_line:
         spec.pop("status_line", None)
         spec.pop("status", None)
@@ -390,6 +394,8 @@ def main() -> int:
                          "pc8201 = NEC PC-8201A, t200 = Tandy 200)")
     ap.add_argument("--status-line", action=argparse.BooleanOptionalAction, default=True,
                     help="--no-status-line: z100 was built with STATUS=0 (8 text rows)")
+    ap.add_argument("--co", help="Z100.CO to use in TPDD tests instead of the spec's "
+                                 "(e.g. build/pc8201/Z100.CO)")
     args = ap.parse_args()
 
     results = [run_test(t, args) for t in args.tests]

@@ -12,8 +12,8 @@
 #   make ZORK1=~/Downloads/zork1.dat test-zork1   play Zork I's opening moves
 #   make HITCH=~/Downloads/HITCHHIK.DAT test-hitch  same for Hitchhiker's (r59)
 #
-# TPDD version (Z100.CO, Model 100 / Tandy 102, no REX):
-#   make co         build/Z100.CO
+# TPDD version (Z100.CO, Model 100 / Tandy 102 or PC-8201A, no REX):
+#   make co         build/Z100.CO (MODEL=8201: build/pc8201/Z100.CO)
 #   make GAME=zork1.z3 NAME=ZORK1 DRIVE=1 disk   story disk image for a TPDD1
 #                   (DRIVE=2: TPDD2) -> build/disks/ZORK1.pdd1
 #   make test-tpdd  self-test from an emulated TPDD2 disk and from a file
@@ -49,6 +49,9 @@ INTERP   = build/z100-$(VARIANT).bin
 # the test runner must know the machine and whether row 8 is a status line
 RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201)$(if $(IS200),--model t200) \
            $(if $(filter 0,$(STATUS)),--no-status-line)
+# TPDD version: the file is Z100.CO on every machine
+CO       = build/$(if $(IS8201),pc8201/)Z100.CO
+TPTEST   = $(RUNTEST) --co $(CO)
 # REX Manager and the BASIC smoke test only run on the Model 100
 TESTS    = tests/far_side.json $(if $(IS8201)$(IS200),,tests/far_side_rexmgr.json harness/tests/smoke.json)
 
@@ -101,11 +104,13 @@ test-hitch: $(INTERP)
 	$(RUNTEST) tests/hitchhiker.json
 
 # TPDD version: Z100.CO, assembled to end just below MAXRAM
-co: build/Z100.CO
+co: $(CO)
 
-build/Z100.CO: src/z100.asm tools/asm85.py tools/z100co.py
-	$(PY) tools/z100co.py src/z100.asm -o $@ --lst build/Z100.lst \
-	    -D statusline=$(STATUS) -D debug=$(DEBUG)
+# always rebuilt: MODEL and STATUS pick different code
+$(CO): src/z100.asm tools/asm85.py tools/z100co.py FORCE
+	@test -z "$(IS200)" || (echo "the TPDD version is for the Model 100/102 and PC-8201A" && false)
+	$(PY) tools/z100co.py src/z100.asm -o $@ --lst $(@:.CO=.lst) \
+	    -D statusline=$(STATUS) -D debug=$(DEBUG) $(if $(IS8201),-D pc8201=1)
 
 disk:
 	@test -n "$(GAME)" || (echo "usage: make GAME=story.z3 NAME=ZORK1 DRIVE=1 disk" && false)
@@ -114,23 +119,25 @@ disk:
 	    -o build/disks/$(or $(NAME),story).pdd$(DRIVE)
 
 # the self-test story is 127K: too big for a TPDD1 disk, so TPDD2 and file mode
-test-tpdd: build/Z100.CO build/stories/far_side.z3
+test-tpdd: $(CO) build/stories/far_side.z3
 	@mkdir -p build/disks/files
 	$(DISK) build/stories/far_side.z3 --name FARSD --drive 2 -o build/disks/FARSD.pdd2
 	cp build/stories/far_side.z3 build/disks/files/FARSD.Z3
-	$(PY) harness/run_test.py tests/far_side_tpdd2.json tests/far_side_tpddfile.json
+	$(TPTEST) tests/far_side_tpdd2.json tests/far_side_tpddfile.json
 
-test-zork1-tpdd: build/Z100.CO
+test-zork1-tpdd: $(CO)
 	@test -n "$(ZORK1)" || (echo "usage: make ZORK1=/path/to/zork1.dat test-zork1-tpdd" && false)
 	@mkdir -p build/disks/zfiles
 	$(DISK) $(ZORK1) --name ZORK1 --drive 1 -o build/disks/ZORK1.pdd1
 	$(DISK) $(ZORK1) --name ZORK1 --drive 2 -o build/disks/ZORK1.pdd2
 	cp $(ZORK1) build/disks/zfiles/ZORK1.Z3
-	$(PY) harness/run_test.py tests/zork1_tpdd1.json tests/zork1_tpdd2.json tests/zork1_tpddfile.json
+	$(TPTEST) tests/zork1_tpdd1.json tests/zork1_tpdd2.json tests/zork1_tpddfile.json
 
 clean:
 	rm -rf build/z100-*.bin build/z100-*.lst build/stories build/rex/*.bx \
-	    build/Z100.CO build/Z100.lst build/disks
+	    build/Z100.CO build/Z100.lst build/pc8201 build/disks
+
+FORCE:
 
 .PHONY: all stories package game test test-zork1 test-hitch co disk test-tpdd \
-	test-zork1-tpdd clean
+	test-zork1-tpdd clean FORCE
