@@ -224,7 +224,15 @@ class Runner:
         if tp.get("menu"):
             # the README's other way: pick Z100.BA (written next to the .CO)
             # in the main menu
-            vt.load(os.path.join(os.path.dirname(co), "Z100.BA"))
+            # Z100.BA is written as a disk file, without the 0 address that
+            # ends a program in RAM (TS-DOS adds it when loading); VirtualT's
+            # load copies the file as it is, so add it here
+            ba = open(os.path.join(os.path.dirname(co), "Z100.BA"), "rb").read() + b"\0\0"
+            with tempfile.TemporaryDirectory(prefix="z100ba-") as tmp:
+                path = os.path.join(tmp, "Z100.BA")
+                open(path, "wb").write(ba)
+                vt.load(path)
+                vt.pump(1.5)
             self.until("Z100.BA", 20, "menu after loading Z100.BA")
             vt.pump(1.5)
             self.menu_select("Z100.BA")

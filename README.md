@@ -21,6 +21,15 @@ REX Manager's ROM group. At startup z100 copies the game's dynamic memory
 into RAM and finds its other blocks by scanning the REX directory; story pages
 are then read straight out of flash.
 
+On a real 32K Model 100 with REX v4.9, both builds have run Zork I,
+with `tools/tpddemu.py` on a Mac serving files over a USB-serial cable:
+the REX build from blocks loaded by REX Manager, and `Z100.CO` (loaded
+with TS-DOS and started from `Z100.BA`) reading the story as a `.Z3`
+file. The status line, command history and screen were as in VirtualT.
+On a real PC-8201A with REX# 2.1, the REX build (`REX=sharp`) has run
+Zork I from blocks loaded by REX# Manager. The Tandy 200 and a real TPDD
+drive have been tested only in VirtualT or against the emulator.
+
 ## Putting a game (.DAT file) into REX
 
 Infocom's PC releases store each game as a `.DAT` file (`ZORK1.DAT`,
@@ -52,7 +61,7 @@ files open with Python.)
    version](#tpdd-version-no-rex); the rest of this list is about REX).
 3. **Interpreter**: pick the machine (Model 100 / Tandy 102, Tandy 200 or
    NEC PC-8201A), your REX version (v4.8 and older, which includes VirtualT,
-   or v4.9+), and whether you want the status line. The window assembles
+   v4.9+, or REX#), and whether you want the status line. The window assembles
    the matching interpreter from `src/z100.asm` itself. If you copied the
    tool somewhere without the source, use **Or use file** to choose an
    interpreter `.bin` built elsewhere.
@@ -104,6 +113,7 @@ of story, and each further block about 31.5K. Zork I (85K) needs 3 blocks and
 Hitchhiker's (111K) 4; the limit is 5. Add `MODEL=8201` for the PC-8201A,
 `MODEL=200` for the Tandy 200,
 `REX=49` for REX v4.9 and later (the directory moved from 4400h to 6400h),
+`REX=sharp` for REX# (directory at 6100h),
 or `STATUS=0` for no status line. Without `make`, the same thing is
 
 ```bash
@@ -207,7 +217,7 @@ unknown there:
   Error` with an argument, so the tests start z100 with a few bytes poked
   into free RAM: `in D8h / ani FCh / ori 2 / out D8h / jmp 0`.)
 - **REX's directory.** z100 finds a game's blocks in REX's directory at
-  4400h (v4.8 and older) or 6400h (v4.9+) of REX's own sector. The tests
+  4400h (v4.8 and older), 6400h (v4.9+) or 6100h (REX#) of REX's own sector. The tests
   use the Model 100 REX image; if REX's Tandy 200 software keeps its
   directory somewhere else, z100 won't find the game's blocks.
 
@@ -221,8 +231,9 @@ unknown there:
 NEC PC-8201A with no REX, reading the story from a Tandy Portable Disk Drive (TPDD1 or
 TPDD2) or a TPDD emulator on a PC. It's the same interpreter with the
 same screen, keys, save/restore and transcripts; only where the story
-comes from changes. It has been tested only in VirtualT, against the
-emulator described below, not with a real drive.
+comes from changes. It has run on a real Model 100 against the emulator
+described below (file mode, over a serial cable), but not with a real
+drive.
 
 There's no TPDD version for the Tandy 200. A Tandy 200 RAM bank has
 about 19.5K for programs, and z100's 11K of code plus a game's dynamic
@@ -274,9 +285,11 @@ a save file or transcript needs room, the cache gives it pages.
 
 **Loading it.** Put `Z100.CO` and `Z100.BA` in RAM (with TS-DOS, TEENY
 or a serial transfer), then pick `Z100.BA` in the main menu. `make co` and
-the packager window write `Z100.BA` next to `Z100.CO`: it's a one-line
-BASIC program that runs the line below for you, made for that build's
-address and machine (rebuild it with the .CO).
+the packager window write `Z100.BA` next to `Z100.CO`: a short BASIC
+program that runs the line below for you, made for that build's address
+and machine (rebuild it with the .CO). On the Model 100 it first checks
+that the RAM directory points at `Z100.CO`'s header, and corrects it if
+the header is a few bytes further on.
 
 Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
@@ -300,13 +313,24 @@ code that only runs at start, which gives the story cache about 680 more
 bytes). The address changes when z100 does, so use the one `make co`
 prints.
 
+**Changing games.** `Z100.CO` and `Z100.BA` work with any version 3
+game: they depend only on the z100 build, so they need replacing only
+when you rebuild z100 (new options or a new version). The game is picked
+at each start from what's on the drive: in file mode the first `.Z3` file
+in the drive's directory (`tools/tpddemu.py` lists files alphabetically,
+so `HITCH.Z3` comes before `ZORK1.Z3`). The simplest is one `.Z3` on the
+drive at a time; swap it to play another game. A story disk holds one
+story, so change disks; split-mode pieces of two games need different
+4-character prefixes, and z100 plays the first it finds.
+
 **RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
 other files has room for that and a 10-page cache with Zork I; every other
 page means a disk read (about 0.4 s from the emulator at 19200 baud), so
 more free RAM makes play faster. A 32K PC-8201A has about 600 bytes less
-(its RAM ends at F380h), so a slightly smaller cache. A 16K PC-8201A
-doesn't have room.
+(its RAM ends at F380h), so a slightly smaller cache. A 16K or 24K
+PC-8201A doesn't have room (one with about 20K free gave `?OM` at
+`CLEAR`); use the REX build there.
 
 **Load times.** Zork I on a 32K Model 100 in VirtualT at real speed (2.4
 MHz), from the command that starts z100 to the first `>` prompt, then the
@@ -327,6 +351,10 @@ should be quicker; how much is untested. They also depend on free RAM:
 more RAM means a bigger cache and fewer reads. `harness/run_test.py
 --timing --real-speed TEST.json` measures them.
 
+On a real 32K Model 100, with `tools/tpddemu.py --gap 1` on a Mac over a
+USB-serial cable serving `ZORK1.Z3` (file mode), picking `Z100.BA` in the
+menu took 26 s to Zork I's copyright screen.
+
 On the PC-8201A, the drive goes on the RS-232C port.
 
 **In VirtualT.** VirtualT's built-in TPDD server can't be used: it has no
@@ -342,6 +370,25 @@ python3 tools/tpddemu.py --files ~/stories --link /tmp/z100tpdd
 In VirtualT's serial port setup, pick "Other Host Port" and enter
 `/tmp/z100tpdd`. Start the emulator first, or press OK in that setup again
 after starting it: VirtualT opens the port when it starts and on OK.
+
+**From a PC to a real machine.** `--port` serves a real serial port
+instead (19200 baud, 8N1, no flow control) through a USB-serial adapter
+and a null-modem cable, for TS-DOS, REX Manager or `Z100.CO`:
+
+```bash
+python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v
+```
+
+`--gap 1` waits 1 ms after each byte sent; without it a REX Manager load
+and a TS-DOS load once came up short. `-v` prints each drive command.
+Load `Z100.CO` and `Z100.BA` with TS-DOS, but not the `.Z3` story: z100
+reads it from the drive, and an 85K story doesn't fit in RAM.
+
+Files on the drive are as TS-DOS keeps them: when it loads a file into
+RAM it adds the end that RAM files have (two zero bytes after a `.BA`
+program, an end-of-file byte 1Ah after a `.DO` file), so those files
+must not already end with one. A `.BA` or `.DO` that does leaves the
+Model 100's file addresses wrong, and `LOADM` then says `?OM`.
 
 `make test-tpdd` runs the self-test from an emulated TPDD2 disk and from a
 file (add `MODEL=8201` for the PC-8201A); `make ZORK1=~/Downloads/zork1.dat test-zork1-tpdd` plays the Zork I
@@ -491,13 +538,14 @@ commands with a lot of output. Games that use the Z-machine's
 ## Building
 
 ```bash
-make                                  # Model 100, Tandy 200 and PC-8201, both REX layouts
+make                                  # Model 100, Tandy 200 and PC-8201, all REX layouts
 make GAME=zork1.z3 NAME=ZORK1 game    # -> build/rex/ZORK10.bx ...
 ```
 
-REX v4.8 and older keep their directory at `4400h`, v4.9+ at `6400h`.
-`make` builds both; `REX=49` picks the newer one for `game`/`package`
-(the default, 48, matches VirtualT's REX image).
+REX v4.8 and older keep their directory at `4400h`, v4.9+ at `6400h`,
+and REX# (any version, all three machines) at `6100h`. `make` builds all
+three; `REX=49` or `REX=sharp` picks one for `game`/`package` (the
+default, 48, matches VirtualT's REX image).
 
 ### Build options: make menuconfig
 
@@ -538,6 +586,7 @@ py tools\z100pkg.py ZORK1.DAT --interp build\z100-rex48.bin --name ZORK1 -o buil
 ```
 
 The `-D` options match the `make` options: `namdir=06400h` for `REX=49`,
+`namdir=06100h` for `REX=sharp`,
 `pc8201=1` for `MODEL=8201`, `t200=1` for `MODEL=200`, `statusline=0` for `STATUS=0`, `debug=1` for
 `DEBUG=1`, and `fastscreen=0`, `fastlcd=0`, `cmdkeys=0`, `transcript=0` for
 the features. Create the
@@ -636,7 +685,7 @@ Changes made in 2026, all in this repository:
 - transcripts (SCRIPT) to a text file in RAM (`-D transcript=0` to leave out)
 - v0.1's per-instruction stack check is now a build option, off by default (`DEBUG=1`)
 - the REX key reset that lets z100 run under VirtualT
-- REX v4.9+ directory layout as a build option (`REX=49`)
+- REX v4.9+ and REX# directory layouts as build options (`REX=49`, `REX=sharp`)
 - Python tools: the assembler, the packager (a port of `z100pkg.c`), the
   packager window, the REX flash tool and the VirtualT test harness
 

@@ -93,9 +93,14 @@ DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file",
           "split": "512-byte files"}
 
 
-def assemble_interp(machine: str, rex49: bool, status: bool) -> bytes:
+# where each REX version keeps its directory of installed images
+NAMDIR = {"48": 0x4400, "49": 0x6400, "sharp": 0x6100}
+REX_LABEL = {"48": "REX v4.8", "49": "REX v4.9+", "sharp": "REX#"}
+
+
+def assemble_interp(machine: str, rex: str, status: bool) -> bytes:
     import asm85
-    defines = {"namdir": 0x6400 if rex49 else 0x4400,
+    defines = {"namdir": NAMDIR[rex],
                "pc8201": int(machine == "pc8201"), "t200": int(machine == "t200"),
                "statusline": int(status)}
     with open(SOURCE, encoding="latin-1") as f:
@@ -182,7 +187,8 @@ class App:
         ttk.Label(opts, text="REX").grid(row=1, column=0, sticky="w")
         row = ttk.Frame(opts)
         row.grid(row=1, column=1, sticky="w", padx=6)
-        for text, val in (("v4.8 or older (and VirtualT)", "48"), ("v4.9 or newer", "49")):
+        for text, val in (("v4.8 or older (and VirtualT)", "48"), ("v4.9 or newer", "49"),
+                          ("REX#", "sharp")):
             w = ttk.Radiobutton(row, text=text, value=val, variable=self.rex)
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
@@ -382,10 +388,10 @@ class App:
             else:
                 self.root.config(cursor="watch")
                 self.root.update_idletasks()
-                machine, rex49 = self.machine.get(), self.rex.get() == "49"
-                interp = assemble_interp(machine, rex49, self.status.get())
-                what = "{}, REX {}, {}".format(MACHINES[machine],
-                                               "v4.9+" if rex49 else "v4.8", "status line" if
+                machine, rex = self.machine.get(), self.rex.get()
+                interp = assemble_interp(machine, rex, self.status.get())
+                what = "{}, {}, {}".format(MACHINES[machine],
+                                               REX_LABEL[rex], "status line" if
                                                self.status.get() else "no status line")
             blocks = z100pkg.package(self.story, interp, name)
         except Exception as e:  # PkgError, AsmError, OSError
@@ -449,7 +455,7 @@ class App:
 
         import z100co
         nec = self.machine.get() == "pc8201"
-        ba = z100co.loader_ba(org, nec)
+        ba = z100co.loader_ba(org, nec, len(co) - 6)
         if drive == "split":
             files = dict(pieces, **{"Z100.CO": co, "Z100.BA": ba})
             first, last = min(pieces), max(pieces)

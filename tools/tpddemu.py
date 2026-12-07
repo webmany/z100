@@ -10,10 +10,14 @@
 # FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
 # more details: COPYING, or <https://www.gnu.org/licenses/gpl-3.0.html>.
 """A TPDD1 / TPDD2 emulator on a pseudo-terminal, for running Z100.CO in
-VirtualT (whose built-in TPDD server can't seek and has no sector access).
+VirtualT (whose built-in TPDD server can't seek and has no sector access),
+or on a real serial port, for a real Model 100 or PC-8201A.
 
     tpddemu.py [--image ZORK1.pdd1 | --image ZORK1.pdd2] [--files DIR]
-               [--link /tmp/z100tpdd]
+               [--link /tmp/z100tpdd | --port /dev/cu.usbserial-XXXX]
+
+With --port the emulator serves the computer on the other end of a
+null-modem cable at 19200 baud, 8N1, no flow control.
 
 It prints the pty's path (and makes --link point at it). In VirtualT, set
 the serial port to "Other Host Port" with that path, then start z100.
@@ -49,6 +53,7 @@ import os
 import select
 import sys
 import threading
+import termios
 import time
 import tty
 
@@ -74,7 +79,8 @@ def tpdd_name(host: str) -> bytes | None:
 
 
 class TPDD:
-    def __init__(self, image: bytes | None = None, drive: int = 1, files: str | None = None):
+    def __init__(self, image: bytes | None = None, drive: int = 1, files: str | None = None,
+                 port: str | None = None, gap_ms: float | None = None):
         self.drive = drive
         self.files = files
         # seconds between bytes sent: the Model 100's receive queue holds 64
@@ -99,11 +105,30 @@ class TPDD:
         self._line = b""
         self._pending = None  # FDC read data waiting for the CR
         self._list: list[str] = []
+        self._again = False
         self._ref: str | None = None
         self._fh = None
-        self.master, self.slave = os.openpty()
-        tty.setraw(self.slave)  # VirtualT doesn't clear CR/LF translation itself
-        self.path = os.ttyname(self.slave)
+        if port:
+            # a real serial port: the UART sends at 19200 baud by itself
+            self.gap = 0
+            self.master = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            self.slave = None
+            tty.setraw(self.master)
+            a = termios.tcgetattr(self.master)
+            a[2] = (a[2] & ~(termios.CSIZE | termios.PARENB | termios.CSTOPB | termios.CRTSCTS)
+                    | termios.CS8 | termios.CREAD | termios.CLOCAL)
+            a[0] &= ~(termios.IXON | termios.IXOFF | termios.IXANY)
+            a[4] = a[5] = termios.B19200
+            termios.tcsetattr(self.master, termios.TCSANOW, a)
+            os.set_blocking(self.master, True)
+            termios.tcflush(self.master, termios.TCIOFLUSH)
+            self.path = port
+        else:
+            self.master, self.slave = os.openpty()
+            tty.setraw(self.slave)  # VirtualT doesn't clear CR/LF translation itself
+            self.path = os.ttyname(self.slave)
+        if gap_ms is not None:
+            self.gap = gap_ms / 1000
         self._stop = False
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -117,12 +142,16 @@ class TPDD:
         if self._fh:
             self._fh.close()
         os.close(self.master)
-        os.close(self.slave)
+        if self.slave is not None:
+            os.close(self.slave)
 
     def _note(self, text: str) -> None:
         self.log.append(f"{time.monotonic() - self._t0:8.3f} {text}")
 
     def _send(self, b: bytes) -> None:
+        if not self.gap:
+            os.write(self.master, b)
+            return
         for i in range(len(b)):
             os.write(self.master, b[i:i + 1])
             time.sleep(self.gap)
@@ -135,6 +164,11 @@ class TPDD:
                 got = os.read(self.master, 4096)
             except OSError:
                 return
+            if not got:
+                # readable but empty: the other end hung up (a real port
+                # whose computer was switched off); don't spin on it
+                time.sleep(0.1)
+                continue
             for c in got:
                 self._byte(c)
 
@@ -187,8 +221,18 @@ class TPDD:
             if form == 1:
                 self._list = sorted(f for f in os.listdir(self.files)
                                     if tpdd_name(f) and os.path.isfile(os.path.join(self.files, f)))
-            if form in (1, 2):
-                self._ref = self._list.pop(0) if self._list else None
+                # TS-DOS 4.00 lists a TPDD1's directory as find first, then
+                # find next, and shows entries from the find-next replies
+                # only: the first find next answers the first entry again
+                self._again = self.drive == 1 and bool(self._list)
+                self._ref = self._list[0] if self._list else None
+                self._entry(self._ref)
+            elif form == 2:
+                if self._again:
+                    self._again = False
+                elif self._list:
+                    self._list.pop(0)
+                self._ref = self._list[0] if self._list else None
                 self._entry(self._ref)
             elif form == 0:
                 want = data[:24].decode("latin-1").replace(" ", "").upper()
@@ -287,20 +331,28 @@ def main() -> int:
     ap.add_argument("--image", help="story disk image from z100disk.py (.pdd1 or .pdd2)")
     ap.add_argument("--files", help="folder of files to serve (e.g. ZORK1.Z3)")
     ap.add_argument("--link", help="make this path a symlink to the pty, for VirtualT's setting")
+    ap.add_argument("--port", help="serve a real serial port (e.g. /dev/cu.usbserial-XXXX) instead of a pty")
+    ap.add_argument("--gap", type=float, metavar="MS",
+                    help="pause after each byte sent (default 1 ms on a pty, none on --port)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each command")
     args = ap.parse_args()
     if not args.image and not args.files:
         ap.error("give --image, --files or both")
     image = open(args.image, "rb").read() if args.image else None
     drive = 2 if args.image and args.image.lower().endswith(".pdd2") else 1
-    drive_ = TPDD(image, drive, args.files).start()
+    if args.port and args.link:
+        ap.error("give --link or --port, not both")
+    drive_ = TPDD(image, drive, args.files, args.port, args.gap).start()
     print(f"TPDD{drive} emulator on {drive_.path}")
     if args.link:
         if os.path.islink(args.link):
             os.unlink(args.link)
         os.symlink(drive_.path, args.link)
         print(f"{args.link} -> {drive_.path}")
-    print("In VirtualT: serial port \"Other Host Port\" = that path. Ctrl-C stops.", flush=True)
+    if args.port:
+        print("Serving the computer on the cable at 19200 baud. Ctrl-C stops.", flush=True)
+    else:
+        print("In VirtualT: serial port \"Other Host Port\" = that path. Ctrl-C stops.", flush=True)
     seen = 0
     try:
         while True:

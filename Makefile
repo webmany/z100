@@ -32,13 +32,13 @@
 #   MODEL=8201  NEC PC-8201A instead of the Model 100 / Tandy 102
 #   MODEL=200   Tandy 200
 #   STATUS=0    no status line (z100 v0.1's 8-row screen)
-#   REX=49      REX v4.9+ directory layout
+#   REX=49      REX v4.9+ directory layout; REX=sharp for REX#
 #   DEBUG=1     turn on the debug checks (see "debug" in src/z100.asm)
 #   FASTSCREEN=0 FASTLCD=0 CMDKEYS=0 TRANSCRIPT=0  leave out those features
 #               (see BUILD OPTIONS in src/z100.asm)
 #   TARGET=tpdd make build builds Z100.CO instead of the REX interpreter
 # .config (make menuconfig) sets any of these; the command line wins over it.
-# The interpreter is build/z100-[pc8201-|t200-]rexNN[-nostatus][-debug]
+# The interpreter is build/z100-[pc8201-|t200-]rex{48,49,sharp}[-nostatus][-debug]
 # [-nofast][-nolcd][-nokeys][-noscript].bin.
 
 PY      ?= python3 -I
@@ -48,7 +48,7 @@ PKG      = $(PY) tools/z100pkg.py
 DISK     = $(PY) tools/z100disk.py
 DRIVE   ?= 1
 # REX v4.8 and below keep the directory at 4400h (VirtualT's REX image);
-# v4.9+ at 6400h. REX=49 builds for the newer layout.
+# v4.9+ at 6400h, REX# (2.x) at 6100h. REX=49 or REX=sharp builds for those.
 REX     ?= 48
 # 100 = TRS-80 Model 100 and Tandy 102 (same ROM entry points); 8201 = NEC PC-8201A;
 # 200 = Tandy 200
@@ -81,12 +81,13 @@ TESTS    = tests/far_side.json $(if $(IS8201)$(IS200),,tests/far_side_rexmgr.jso
 
 all: build/z100-rex48.bin build/z100-rex49.bin \
      build/z100-t200-rex48.bin build/z100-t200-rex49.bin \
-     build/z100-pc8201-rex48.bin build/z100-pc8201-rex49.bin
+     build/z100-pc8201-rex48.bin build/z100-pc8201-rex49.bin \
+     build/z100-rexsharp.bin build/z100-t200-rexsharp.bin build/z100-pc8201-rexsharp.bin
 
 # build/z100-rex48.bin, build/z100-pc8201-rex49-nostatus.bin, ...
 build/z100-%.bin: src/z100.asm tools/asm85.py
 	@mkdir -p build
-	$(ASM) $< -D namdir=$(if $(findstring rex49,$*),06400h,04400h) \
+	$(ASM) $< -D namdir=$(if $(findstring rex49,$*),06400h,$(if $(findstring rexsharp,$*),06100h,04400h)) \
 	    -D statusline=$(if $(findstring nostatus,$*),0,1) \
 	    -D pc8201=$(if $(findstring pc8201,$*),1,0) \
 	    -D t200=$(if $(findstring t200,$*),1,0) \

@@ -22,7 +22,7 @@ Load it with
     CLEAR 0,<address>: LOADM "Z100": KILL "Z100.CO": CALL <address>
 (BLOAD and EXEC instead of LOADM and CALL on the PC-8201A)
 (the address is printed, and the README explains it), or pick Z100.BA in
-the main menu: a one-line BASIC program, written next to the .CO, that
+the main menu: a short BASIC program, written next to the .CO, that
 does the same.
 """
 
@@ -84,20 +84,81 @@ def _nec_number(n: int) -> bytes:
     return b"\x1d" + m.to_bytes(3, "little") + bytes([0x80 + e])
 
 
-def loader_ba(org: int, pc8201: bool = False) -> bytes:
-    """Z100.BA: start_line as line 10 of a tokenized BASIC program, as the
-    machine's BASIC keeps it in RAM (and TS-DOS and the like store it):
-    each line is the address of the next (as loaded at 8001h; BASIC fixes
-    these up), the line number, the tokens and a 0, and the program ends
-    with a 0 address."""
+# Model 100 BASIC tokens used by Z100.BA (read from a program stored by
+# VirtualT's Model 100 ROM); ELSE is stored with a ':' before it
+M100_TOKENS = {"CLEAR": b"\xa7", "LOADM": b"\x9bM", "KILL": b"\xbd", "CALL": b"\xb9",
+               "IF": b"\x8a", "THEN": b"\xcd", "ELSE": b":\x91", "GOTO": b"\x88",
+               "PEEK": b"\xee", "POKE": b"\xa2", "AND": b"\xd5", "OR": b"\xd6",
+               "INT": b"\xe0", "=": b"\xdd", "<": b"\xde", ">": b"\xdc",
+               "+": b"\xd0", "-": b"\xd1", "*": b"\xd2", "/": b"\xd3"}
+
+
+def _m100_line(text: str) -> bytes:
+    """Tokenize a Model 100 BASIC statement list (keywords in capitals,
+    numbers left as ASCII, strings as they are)."""
+    out, i = b"", 0
+    keys = sorted(M100_TOKENS, key=len, reverse=True)
+    while i < len(text):
+        if text[i] == '"':
+            j = text.index('"', i + 1) + 1
+            out += text[i:j].encode()
+            i = j
+            continue
+        for k in keys:
+            if text.startswith(k, i):
+                out += M100_TOKENS[k]
+                i += len(k)
+                break
+        else:
+            out += text[i].encode()
+            i += 1
+    return out
+
+
+def _program(lines: list[tuple[int, bytes]]) -> bytes:
+    """Tokenized lines as a .BA file on a disk: each line is the address of
+    the next (as loaded at 8001h; BASIC fixes these up), the line number,
+    the tokens and a 0. In RAM a program ends with a 0 address, but the
+    file leaves it out: TS-DOS adds one when it loads a .BA file, and two
+    of them leave the Model 100's file addresses wrong."""
+    out, addr = b"", 0x8001
+    for num, body in lines:
+        line = num.to_bytes(2, "little") + body + b"\0"
+        addr += 2 + len(line)
+        out += addr.to_bytes(2, "little") + line
+    return out
+
+
+def loader_ba(org: int, pc8201: bool = False, length: int | None = None) -> bytes:
+    """Z100.BA: a tokenized BASIC program that runs start_line, as the
+    machine's BASIC keeps it in RAM (and TS-DOS and the like store it).
+
+    On the Model 100, given the code's length, it first checks that the
+    directory entry of Z100.CO points at the file's header and, if not,
+    moves it to the header found within the next 64 bytes. A .BA or .DO
+    file loaded with an extra end (see _program) leaves later files'
+    addresses a few bytes short; LOADM then reads a wrong header (?OM)
+    and KILL would remove the wrong bytes. CLEAR comes after the check:
+    run with a wrong address, it damaged the file in VirtualT."""
     if pc8201:  # CLEAR 92h, BLOAD C0h, KILL CFh, EXEC BCh; numbers in binary
         body = (b"\x92 " + _nec_number(0) + b"," + _nec_number(org) + b':\xc0"Z100":\xcf"Z100.CO":\xbc '
                 + _nec_number(org))
-    else:  # CLEAR A7h, LOAD 9Bh (+M), KILL BDh, CALL B9h; numbers in ASCII
-        body = (b"\xa7 0," + str(org).encode() + b':\x9bM"Z100":\xbd"Z100.CO":\xb9 '
-                + str(org).encode())
-    line = (10).to_bytes(2, "little") + body + b"\0"
-    return (0x8001 + 2 + len(line)).to_bytes(2, "little") + line + b"\0\0"
+        return _program([(10, body)])
+    if length is None:
+        return _program([(10, _m100_line(f'CLEAR 0,{org}:LOADM "Z100":KILL "Z100.CO":CALL {org}'))])
+    h = [org & 255, org >> 8, length & 255, length >> 8]
+    name = "".join(f" AND PEEK(A+{3 + i})={ord(c)}" for i, c in enumerate("Z100  CO"))
+    lines = [
+        (10, "A=63930"),  # first file entry (F9BAh), 11 bytes each
+        (20, "IF PEEK(A)=255 THEN 60"),
+        (30, f"IF PEEK(A)=160{name} THEN 40 ELSE A=A+11:GOTO 20"),
+        (40, "P=PEEK(A+1)+256*PEEK(A+2):I=0"),
+        (50, f"IF PEEK(P+I)<>{h[0]} OR PEEK(P+I+1)<>{h[1]} OR PEEK(P+I+2)<>{h[2]} OR PEEK(P+I+3)<>{h[3]}"
+             " THEN I=I+1:IF I<64 THEN 50 ELSE 60"),
+        (55, "P=P+I:POKE A+1,P-256*INT(P/256):POKE A+2,INT(P/256)"),
+        (60, f'CLEAR 0,{org}:LOADM "Z100":KILL "Z100.CO":CALL {org}'),
+    ]
+    return _program([(n, _m100_line(t)) for n, t in lines])
 
 
 def main() -> int:
@@ -119,7 +180,7 @@ def main() -> int:
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     open(args.out, "wb").write(co_file(org, code))
     ba = os.path.join(os.path.dirname(args.out), "Z100.BA")
-    open(ba, "wb").write(loader_ba(org, bool(defines.get("pc8201"))))
+    open(ba, "wb").write(loader_ba(org, bool(defines.get("pc8201")), len(code)))
     if args.lst:
         open(args.lst, "w").write("\n".join(listing) + "\n")
     machine = "PC-8201A" if defines.get("pc8201") else "Model 100"
