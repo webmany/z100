@@ -376,7 +376,7 @@ instead (19200 baud, 8N1, no flow control) through a USB-serial adapter
 and a null-modem cable, for TS-DOS, REX Manager or `Z100.CO`:
 
 ```bash
-python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v
+python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v   # Linux: /dev/ttyUSB0
 ```
 
 `--gap 1` waits 1 ms after each byte sent; without it a REX Manager load
@@ -576,7 +576,7 @@ to go back to the defaults.
 
 The assembler (`tools/asm85.py`) and the packager (`tools/z100pkg.py`) are
 plain Python 3.7 or newer, using only the standard library, so they run
-on any of the three. They have been run on macOS only so far. On macOS and
+on any of the three. They have been run on macOS and Linux. On macOS and
 Linux, `make` works as shown. Windows has no `make` by default, so run the
 scripts directly, with `py` in place of `python3`:
 
@@ -597,7 +597,8 @@ already-built interpreter `.bin`, copied from any machine.
 The packager window (`tools/z100pkg_gui.py`) uses Tk, which also comes with
 Python. On Linux it may need the `python3-tk` package.
 
-The test harness (`harness/`) drives VirtualT on macOS and isn't portable.
+The test harness (`harness/`) drives VirtualT on macOS and Linux (see
+[Testing in VirtualT](#testing-in-virtualt)).
 
 ## Testing in VirtualT
 
@@ -631,19 +632,40 @@ It is off by default. `make DEBUG=1 test` runs the tests against that build.
 z100's other error checks (bad story version, division by zero, Z-machine
 stack out of range, writes outside dynamic memory) are always on.
 
-Each test launches VirtualT (`/Applications/VirtualT.app`) with a private
-`$HOME` holding copies of your ROMs, RAM, REX flash and preferences, installs
-the blocks into that flash copy, starts the game (directly, or through REX
-Manager's menus) and checks the screen text. Your own VirtualT setup is never
-written to.
+Each test launches VirtualT with a private `$HOME` holding copies of your
+ROMs, RAM, REX flash and preferences, installs the blocks into that flash
+copy, starts the game (directly, or through REX Manager's menus) and checks
+the screen text. Your own VirtualT setup is never written to.
 
-Things learned the hard way about VirtualT 1.7.1 on macOS:
+Where the harness looks for VirtualT and your setup:
+
+| | macOS | Linux |
+|---|---|---|
+| VirtualT | `/Applications/VirtualT.app` | `/usr/lib/virtualt/virtualt` (the binary `/usr/bin/virtualt` starts) |
+| Emulation folder | `~/Documents/VT Emulation` | `~/.virtualt` |
+| Preferences | `~/Library/Preferences/virtualt.` | `~/.config/virtualt.` (or `$XDG_CONFIG_HOME`) |
+
+`VIRTUALT=<binary>` and `VIRTUALT_DIR=<folder>` override the first two. Run
+VirtualT once so the emulation folder exists.
+
+The REX tests (`make test` and the game tests) need a REX flash image with
+REX's own software, `M100/rex_flash.bin` in the emulation folder; VirtualT
+doesn't come with one. If your preferences don't turn REX on, the sandbox
+does (when that file exists). The TPDD tests (`make test-tpdd`,
+`test-zork1-tpdd`) don't use REX, so they run on a fresh VirtualT install.
+On Linux the harness runs VirtualT as an X11 program (`FLTK_BACKEND=x11`, on
+XWayland under Wayland), so its window can be captured for screenshots.
+
+Things learned the hard way about VirtualT 1.7.1 on macOS (and 1.7 on Linux):
 
 - The socket commands `key`, `cold_boot`, `reset` and `step` crash the app
   (they run GUI code off the main thread). The harness types by filling the
   ROM's keyboard buffer (`FFAAh` count, 2-byte entries from `FFABh`; Enter is
   `13,1`) and restarts by jumping to address 0.
 - Port 7000 belongs to macOS AirPlay; the harness uses 7310.
+- VirtualT reads socket commands in 128-byte pieces, so a longer `load`
+  (a deep checkout path) arrives split and fails with `Load Error`. The
+  harness loads such files from a short copy in `/tmp`.
 - The prefs file remembers the model and speed VirtualT last ran with, so the
   sandbox sets `Model` and `fullspeed` itself.
 - REX works on an emulated Model 100, Tandy 200 and PC-8201 (option ROM

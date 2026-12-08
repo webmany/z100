@@ -80,7 +80,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
-from vt import DEFAULT_PORT, RIGHT, VirtualT, VTError, make_sandbox  # noqa: E402
+from vt import DEFAULT_PORT, REAL_VT_DIR, RIGHT, VirtualT, VTError, make_sandbox  # noqa: E402
 
 RIGHT, ENTER, TAB = "\x1c", "\n", "\t"
 
@@ -104,11 +104,20 @@ def load_expected(path: str, width: int) -> list[str]:
     return out
 
 
+def rex_flash_path(m100_dir: str) -> str:
+    """The sandbox's REX flash image, which must come from the real setup."""
+    path = os.path.join(m100_dir, "rex_flash.bin")
+    if not os.path.exists(path):
+        raise VTError(f"no REX flash image: REX tests need VirtualT's rex_flash.bin "
+                      f"(with REX's own software) in {os.path.join(REAL_VT_DIR, 'M100')}")
+    return path
+
+
 def prepare_rex(spec: dict, base: str, m100_dir: str) -> None:
     """Install the spec's REX blocks into the sandbox's flash copy."""
     from rexflash import RexFlash
 
-    flash_path = os.path.join(m100_dir, "rex_flash.bin")
+    flash_path = rex_flash_path(m100_dir)
     fl = RexFlash(open(flash_path, "rb").read())
     for pattern in spec["rex"].get("install", []):
         files = sorted(glob.glob(os.path.join(base, pattern)))
@@ -173,7 +182,7 @@ class Runner:
         from rexflash import RexFlash
 
         vt = self.vt
-        fl = RexFlash(open(os.path.join(m100_dir, "rex_flash.bin"), "rb").read())
+        fl = RexFlash(open(rex_flash_path(m100_dir), "rb").read())
         target = rex["start"]
         if rex.get("via", "direct") == "direct":
             vt.rex_select(fl.sector_of(target))

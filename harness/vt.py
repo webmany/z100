@@ -25,13 +25,36 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 
-VIRTUALT_BIN = "/Applications/VirtualT.app/Contents/MacOS/virtualt"
+# Where VirtualT lives and keeps its files, relative to $HOME:
+#   macOS: the app bundle; "VT Emulation" under Documents; FLTK prefs under
+#          Library/Preferences.
+#   Linux: the binary the distro launcher (/usr/bin/virtualt) runs after
+#          cd ~/.virtualt: VirtualT uses its working directory as the
+#          emulation folder. FLTK keeps prefs under $XDG_CONFIG_HOME (~/.config).
+# VIRTUALT=<binary> and VIRTUALT_DIR=<emulation folder> override these.
+MACOS = sys.platform == "darwin"
 REAL_HOME = os.path.expanduser("~")
-REAL_VT_DIR = os.path.join(REAL_HOME, "Documents", "VT Emulation")
-REAL_PREFS = os.path.join(REAL_HOME, "Library", "Preferences", "virtualt.", "virtualt.prefs")
+if MACOS:
+    VIRTUALT_BIN = "/Applications/VirtualT.app/Contents/MacOS/virtualt"
+    VT_SUBDIR = os.path.join("Documents", "VT Emulation")
+    REAL_CONFIG = os.path.join(REAL_HOME, "Library", "Preferences")
+    PREFS_SUBDIR = os.path.join("Library", "Preferences", "virtualt.")
+else:
+    VIRTUALT_BIN = "/usr/lib/virtualt/virtualt"
+    VT_SUBDIR = ".virtualt"
+    REAL_CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(REAL_HOME, ".config")
+    PREFS_SUBDIR = os.path.join(".config", "virtualt.")
+VIRTUALT_BIN = os.environ.get("VIRTUALT", VIRTUALT_BIN)
+REAL_VT_DIR = os.environ.get("VIRTUALT_DIR", os.path.join(REAL_HOME, VT_SUBDIR)).rstrip("/")
+REAL_PREFS = os.path.join(REAL_CONFIG, "virtualt.", "virtualt.prefs")
+# a fresh install has no prefs file yet
+EMPTY_PREFS = "; FLTK preferences file format 1.0\n; vendor: virtualt.\n; application: virtualt\n\n[.]\n\n"
+# prefs "<model>_MemMode" value for REX (VirtualT's SETUP_MEM_REX)
+MEM_MODE_REX = 4
 
 
 # VirtualT's model numbers (prefs "Model"), pref-name prefixes and folders.
@@ -39,13 +62,20 @@ MODELS = {"m100": (0, "m100", "M100"), "m102": (1, "m102", "M102"),
           "pc8201": (3, "pc8201", "PC8201"), "t200": (2, "t200", "T200")}
 
 
+def sandbox_vt_dir(home: str) -> str:
+    """The emulation folder ("VT Emulation" / .virtualt) inside a sandbox HOME."""
+    return os.path.join(home, VT_SUBDIR)
+
+
 def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None,
                  model: str = "m100", com_other: str | None = None) -> str:
     """Build a private $HOME for VirtualT so tests never touch the real setup.
 
-    VirtualT finds "VT Emulation" under $HOME/Documents and FLTK keeps its
-    prefs under $HOME/Library/Preferences, so launching with HOME=<home>
-    isolates ROMs, RAM.bin, the REX flash and preferences. The M100 files are
+    On macOS VirtualT finds "VT Emulation" under $HOME/Documents and FLTK
+    keeps its prefs under $HOME/Library/Preferences, so launching with
+    HOME=<home> isolates ROMs, RAM.bin, the REX flash and preferences. On
+    Linux the emulation folder is <home>/.virtualt (VirtualT.launch starts
+    there) and the prefs are under <home>/.config. The M100 files are
     copied from the real setup; rex_flash / ram replace those copies.
 
     model "m102" emulates a Tandy 102 instead, with the same memory setup
@@ -59,7 +89,10 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
 
     # Copy every model folder: VirtualT checks all models' ROMs at startup and
     # shows a blocking "no ROM file" dialog for any that are missing.
-    vt_dir = os.path.join(home, "Documents", "VT Emulation")
+    if not os.path.isdir(REAL_VT_DIR):
+        raise VTError(f"no VirtualT setup at {REAL_VT_DIR}: run VirtualT once to create it "
+                      "(or set VIRTUALT_DIR to its emulation folder)")
+    vt_dir = sandbox_vt_dir(home)
     for sub in os.listdir(REAL_VT_DIR):
         src = os.path.join(REAL_VT_DIR, sub)
         if os.path.isdir(src) and sub != "doc":
@@ -78,10 +111,19 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
     if ram:
         shutil.copy2(ram, os.path.join(m100, "RAM.bin"))
 
-    prefs_dir = os.path.join(home, "Library", "Preferences", "virtualt.")
+    prefs_dir = os.path.join(home, PREFS_SUBDIR)
     os.makedirs(prefs_dir, exist_ok=True)
-    prefs = open(REAL_PREFS, encoding="latin-1").read()
-    prefs = prefs.replace(REAL_VT_DIR, os.path.join(home, "Documents", "VT Emulation"))
+    prefs = (open(REAL_PREFS, encoding="latin-1").read() if os.path.exists(REAL_PREFS)
+             else EMPTY_PREFS)
+    prefs = prefs.replace(REAL_VT_DIR, vt_dir)
+    if "[.]\n" not in prefs:
+        prefs += "\n[.]\n"
+    if (not re.search(r"(?m)^m100_MemMode:", prefs)
+            and os.path.exists(os.path.join(m100, "rex_flash.bin"))):
+        # A setup that never had REX turned on (a fresh Linux install): turn
+        # it on, since the tests run from REX. Without a flash image VirtualT
+        # would complain, so leave it off then (TPDD tests don't need REX).
+        prefs = prefs.replace("[.]\n", f"[.]\nm100_MemMode:{MEM_MODE_REX}\n", 1)
     number, prefix, folder = MODELS[model]
     # Always set the model: the real prefs remember whatever model VirtualT
     # last ran as.
@@ -249,10 +291,23 @@ class VirtualT:
         args = [binary, "-p", str(self.port), *(extra_args or [])]
         # Own process group: the app bundle's launcher is a shell script that
         # stays alive next to virtualt-bin, so cleanup must kill both.
-        env = dict(os.environ, HOME=os.path.abspath(home)) if home else None
-        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL,
-                                     start_new_session=True, env=env)
+        env = dict(os.environ, HOME=os.path.abspath(home)) if home else dict(os.environ)
+        cwd = None
+        if not MACOS:
+            # VirtualT on Linux uses its working directory as the emulation
+            # folder, and FLTK puts prefs under $XDG_CONFIG_HOME before $HOME.
+            cwd = sandbox_vt_dir(os.path.abspath(home)) if home else REAL_VT_DIR
+            if home:
+                env["XDG_CONFIG_HOME"] = os.path.join(os.path.abspath(home), ".config")
+            # an X11 window (XWayland under Wayland) can be captured by id
+            # for screenshots (xdotool + ImageMagick import)
+            env.setdefault("FLTK_BACKEND", "x11")
+        try:
+            self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, cwd=cwd,
+                                         start_new_session=True, env=env)
+        except FileNotFoundError:
+            raise VTError(f"VirtualT not found at {binary} (set VIRTUALT to its binary)") from None
         deadline = time.monotonic() + wait
         while True:
             try:
@@ -412,7 +467,24 @@ class VirtualT:
             self.cmd(f"wm {addr + i} {chunk}")
 
     def load(self, path: str) -> None:
-        self.cmd(f"load {path}", timeout=30)
+        # VirtualT reads a command in 128-byte pieces, so a longer one arrives
+        # split ("Load Error", then "Syntax error" for the rest). A file with a
+        # long path is loaded from a short copy under the temp folder instead;
+        # its name stays the same, since VirtualT names the Model T file from it.
+        if len(f"load {path}".encode()) < 127:
+            self.cmd(f"load {path}", timeout=30)
+            return
+        import shutil
+        import tempfile
+        short = tempfile.mkdtemp(prefix="vt-", dir="/tmp" if os.path.isdir("/tmp") else None)
+        try:
+            copy = os.path.join(short, os.path.basename(path))
+            shutil.copy2(path, copy)
+            if len(f"load {copy}".encode()) >= 127:
+                raise VTError(f"can't load {path}: its name is too long for VirtualT")
+            self.cmd(f"load {copy}", timeout=30)
+        finally:
+            shutil.rmtree(short, ignore_errors=True)
 
     def type_text(self, text: str, chunk: int = 8, settle: float = 0.15,
                   timeout: float = 30.0) -> None:

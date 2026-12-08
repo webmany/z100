@@ -331,7 +331,7 @@ def main() -> int:
     ap.add_argument("--image", help="story disk image from z100disk.py (.pdd1 or .pdd2)")
     ap.add_argument("--files", help="folder of files to serve (e.g. ZORK1.Z3)")
     ap.add_argument("--link", help="make this path a symlink to the pty, for VirtualT's setting")
-    ap.add_argument("--port", help="serve a real serial port (e.g. /dev/cu.usbserial-XXXX) instead of a pty")
+    ap.add_argument("--port", help="serve a real serial port (e.g. /dev/cu.usbserial-XXXX on macOS, /dev/ttyUSB0 on Linux) instead of a pty")
     ap.add_argument("--gap", type=float, metavar="MS",
                     help="pause after each byte sent (default 1 ms on a pty, none on --port)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each command")
