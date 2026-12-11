@@ -191,8 +191,13 @@ class TPDD:
         b = self._buf
         k = b.find(b"ZZ")
         if k < 0:
-            self._buf = b[-1:] if b[-1:] == b"Z" else b""
+            keep = b[-1:] if b[-1:] == b"Z" else b""
+            if len(b) > len(keep):
+                self._note(f"ignored {b[:len(b) - len(keep)].hex()}")
+            self._buf = keep
             return
+        if k:
+            self._note(f"ignored {b[:k].hex()}")
         b = self._buf = b[k:]
         if len(b) < 4 or len(b) < 5 + b[3]:
             return
