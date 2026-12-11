@@ -49,8 +49,10 @@ type follows the image's extension (TPDD1 without an image).
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import select
+import struct
 import sys
 import threading
 import termios
@@ -59,6 +61,23 @@ import tty
 
 SIZES = [64, 80, 128, 256, 512, 1024, 1280]
 RECORD = 1293
+
+
+class Transfer:
+    """A file the computer opened: how far it has read, and when."""
+
+    def __init__(self, name: str, size: int):
+        self.name = name
+        self.size = size
+        self.pos = 0        # the file position: the next byte the computer gets
+        self.sent = 0       # file bytes sent, seeks and re-reads included
+        self.start = time.monotonic()
+        self.last = self.start
+        self.end: float | None = None  # set when the file is closed
+
+    @property
+    def done(self) -> bool:
+        return self.end is not None
 
 
 def checksum(body: bytes) -> int:
@@ -101,6 +120,11 @@ class TPDD:
         self.log: list[str] = []  # each line starts with seconds since start
         self._t0 = time.monotonic()
         self.reads = 0
+        # for a front end such as tpddemu_gui.py: bytes over the cable, and
+        # one Transfer per file opened, newest last (read from its thread)
+        self.received = 0
+        self.sent = 0
+        self.transfers: list[Transfer] = []
         self._buf = b""
         self._line = b""
         self._pending = None  # FDC read data waiting for the CR
@@ -138,21 +162,35 @@ class TPDD:
 
     def stop(self) -> None:
         self._stop = True
-        self._thread.join(2)
+        self._thread.join(5)
         if self._fh:
             self._fh.close()
         os.close(self.master)
         if self.slave is not None:
             os.close(self.slave)
 
+    def lines(self) -> dict[str, bool] | None:
+        """The modem-control lines driven by the far computer (through a
+        null-modem cable, its DTR/RTS), or None on a pty."""
+        if self.slave is not None:
+            return None
+        try:
+            v = struct.unpack("i", fcntl.ioctl(self.master, termios.TIOCMGET, b"\0" * 4))[0]
+        except OSError:
+            return None
+        return {n: bool(v & getattr(termios, "TIOCM_" + n)) for n in ("CTS", "DSR", "CD")}
+
     def _note(self, text: str) -> None:
         self.log.append(f"{time.monotonic() - self._t0:8.3f} {text}")
 
     def _send(self, b: bytes) -> None:
+        self.sent += len(b)
         if not self.gap:
             os.write(self.master, b)
             return
         for i in range(len(b)):
+            if self._stop:  # stop() closes the port once this thread ends
+                return
             os.write(self.master, b[i:i + 1])
             time.sleep(self.gap)
 
@@ -169,8 +207,14 @@ class TPDD:
                 # whose computer was switched off); don't spin on it
                 time.sleep(0.1)
                 continue
-            for c in got:
-                self._byte(c)
+            self.received += len(got)
+            try:
+                for c in got:
+                    if self._stop:
+                        return
+                    self._byte(c)
+            except OSError:
+                return
 
     def _byte(self, c: int) -> None:
         if self.fdc:
@@ -208,6 +252,12 @@ class TPDD:
             self._note(f"bad checksum {b[:5 + n].hex()}")
             return
         self._op(cmd, data)
+
+    def _close(self) -> None:
+        if self._fh:
+            self._fh.close()
+            self._fh = None
+            self.transfers[-1].end = time.monotonic()
 
     def _ret(self, code: int) -> None:
         self._send(packet(0x12, bytes([code])))
@@ -250,24 +300,27 @@ class TPDD:
             if self._ref is None or data[:1] != b"\x03":
                 self._ret(0x10)
             else:
-                if self._fh:
-                    self._fh.close()
-                self._fh = open(os.path.join(self.files, self._ref), "rb")
+                self._close()
+                path = os.path.join(self.files, self._ref)
+                self._fh = open(path, "rb")
+                self.transfers.append(Transfer(self._ref, os.path.getsize(path)))
                 self._ret(0x00)
         elif cmd == 0x02:
-            if self._fh:
-                self._fh.close()
-                self._fh = None
+            self._close()
             self._ret(0x00)
         elif cmd == 0x03 and self._fh:
             chunk = self._fh.read(128)
+            t = self.transfers[-1]
+            t.pos, t.last = self._fh.tell(), time.monotonic()
             if chunk:
                 self.reads += 1
+                t.sent += len(chunk)
                 self._send(packet(0x10, chunk))
             else:
                 self._ret(0x3F)
         elif cmd == 0x09 and self._fh and len(data) == 5 and 1 <= data[0] <= 3:
             self._fh.seek(int.from_bytes(data[1:5], "little", signed=True), data[0] - 1)
+            self.transfers[-1].pos = self._fh.tell()
             self._ret(0x00)
         elif cmd == 0x23:
             if self.drive == 2:
