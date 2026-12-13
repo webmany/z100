@@ -24,11 +24,17 @@ the serial port to "Other Host Port" with that path, then start z100.
 Start the emulator before VirtualT, or press OK in VirtualT's port setup
 again afterwards: VirtualT opens the port when it starts and on OK.
 
-Only what z100 uses is emulated, after the TPDD1 Software Manual and the dl2
-emulator (github.com/bkw777/dl2):
+With --write the computer may also save files to the folder, add to them,
+delete them and rename them (TS-DOS Save, Kill and Name); without it the
+drive answers as a write-protected disk.
+
+What z100, TS-DOS and REX Manager use is emulated, after the TPDD1 Software
+Manual and the dl2 emulator (github.com/bkw777/dl2):
   operation mode   "ZZ" cmd len data checksum; checksum = ~(sum of cmd..data)
     00h  Dir: find first (1), next (2), or reference a name (0), in --files
-    01h  Open (mode 3: read)       02h  Close
+    01h  Open: 1 write a new file (over an old one), 2 append, 3 read
+    02h  Close                     04h  Write: up to 128 bytes (--write)
+    05h  Delete (--write)          0Dh  Rename to a 24-byte name (--write)
     03h  Read: up to 128 bytes     09h  Seek (NADSBox-style extension:
                                         whence 1 set / 2 cur / 3 end, then a
                                         4-byte offset, low byte first)
@@ -64,13 +70,19 @@ RECORD = 1293
 
 
 class Transfer:
-    """A file the computer opened: how far it has read, and when."""
+    """A file the computer opened, deleted or renamed: what, how far, when.
 
-    def __init__(self, name: str, size: int):
+    kind is "read", "write" (a new file, or one written over), "append",
+    "delete" or "rename" (then new_name is set); the last two are done as
+    soon as they're made."""
+
+    def __init__(self, name: str, size: int, kind: str = "read"):
         self.name = name
-        self.size = size
-        self.pos = 0        # the file position: the next byte the computer gets
-        self.sent = 0       # file bytes sent, seeks and re-reads included
+        self.kind = kind
+        self.size = size    # for a write: the bytes in the file so far
+        self.pos = 0        # the file position: the next byte read or written
+        self.sent = 0       # file bytes sent or received, seeks and re-reads included
+        self.new_name: str | None = None
         self.start = time.monotonic()
         self.last = self.start
         self.end: float | None = None  # set when the file is closed
@@ -97,11 +109,27 @@ def tpdd_name(host: str) -> bytes | None:
     return (stem.ljust(6) + "." + ext.ljust(2)).ljust(24).encode("latin-1")
 
 
+def host_name(tpdd: bytes) -> str | None:
+    """b"ZORK1 .Z3" (padded) -> "ZORK1.Z3", or None if it isn't a 6.2 name."""
+    name = tpdd.decode("latin-1").rstrip(" \0").replace(" ", "").upper()
+    if tpdd_name(name) is None or any(c in name for c in "/\\:\0") or name.startswith("."):
+        return None
+    return name
+
+
+# operation-mode error codes (TPDD1 Software Manual)
+ERR_NOT_FOUND, ERR_EXISTS, ERR_NO_NAME, ERR_PARAM = 0x10, 0x11, 0x30, 0x36
+ERR_OPEN_MODE, ERR_EOF, ERR_PROTECTED, ERR_FULL = 0x37, 0x3F, 0x50, 0x61
+
+
 class TPDD:
     def __init__(self, image: bytes | None = None, drive: int = 1, files: str | None = None,
-                 port: str | None = None, gap_ms: float | None = None):
+                 port: str | None = None, gap_ms: float | None = None, writable: bool = False):
         self.drive = drive
         self.files = files
+        # whether the computer may save, delete and rename files in the folder;
+        # when False the drive answers as a write-protected disk
+        self.writable = writable
         # seconds between bytes sent: the Model 100's receive queue holds 64
         # bytes and VirtualT hands each byte read from the pty straight to the
         # UART, so the emulator keeps to about a real drive's pace
@@ -130,8 +158,10 @@ class TPDD:
         self._pending = None  # FDC read data waiting for the CR
         self._list: list[str] = []
         self._again = False
-        self._ref: str | None = None
+        self._ref: str | None = None   # the file the last Dir found, in the folder
+        self._want: str | None = None  # the name the last reference asked for
         self._fh = None
+        self._mode = 0                 # what self._fh was opened for: 1/2 write, 3 read
         if port:
             # a real serial port: the UART sends at 19200 baud by itself
             self.gap = 0
@@ -257,14 +287,112 @@ class TPDD:
         if self._fh:
             self._fh.close()
             self._fh = None
+            self._mode = 0
             self.transfers[-1].end = time.monotonic()
+
+    def _find(self, name: str | None) -> str | None:
+        """The folder's file with this 6.2 name, matched without case."""
+        if not name:
+            return None
+        return next((f for f in sorted(os.listdir(self.files))
+                     if tpdd_name(f) and f.upper() == name
+                     and os.path.isfile(os.path.join(self.files, f))), None)
+
+    def _open(self, mode: int) -> None:
+        """Open the referenced file: 1 write a new file, 2 append, 3 read."""
+        if mode not in (1, 2, 3):
+            self._ret(ERR_PARAM)
+            return
+        if mode == 3 and self._ref is None:
+            self._ret(ERR_NOT_FOUND)
+            return
+        if mode in (1, 2) and not self.writable:
+            self._ret(ERR_PROTECTED)
+            return
+        if mode == 2 and self._ref is None:
+            self._ret(ERR_NOT_FOUND)
+            return
+        if mode == 1 and self._ref is None and self._want is None:
+            self._ret(ERR_NO_NAME)
+            return
+        self._close()
+        # a new file keeps the name as the computer gave it; an existing one
+        # keeps the folder's spelling
+        name = self._ref or self._want
+        path = os.path.join(self.files, name)
+        try:
+            self._fh = open(path, {1: "wb", 2: "ab", 3: "rb"}[mode])
+        except OSError as e:
+            self._note(f"open failed: {e}")
+            self._ret(ERR_PROTECTED if mode != 3 else ERR_NOT_FOUND)
+            return
+        self._mode = mode
+        self._ref = name
+        size = os.path.getsize(path)
+        t = Transfer(name, size, {1: "write", 2: "append", 3: "read"}[mode])
+        if mode == 2:
+            t.pos = size
+        self.transfers.append(t)
+        self._ret(0x00)
+
+    def _delete(self) -> None:
+        if self._ref is None:
+            self._ret(ERR_NOT_FOUND)
+            return
+        if not self.writable:
+            self._ret(ERR_PROTECTED)
+            return
+        self._close()
+        path = os.path.join(self.files, self._ref)
+        size = os.path.getsize(path)
+        try:
+            os.remove(path)
+        except OSError as e:
+            self._note(f"delete failed: {e}")
+            self._ret(ERR_PROTECTED)
+            return
+        t = Transfer(self._ref, size, "delete")
+        t.end = t.start
+        self.transfers.append(t)
+        self._ref = None
+        self._ret(0x00)
+
+    def _rename(self, new: str | None) -> None:
+        if self._ref is None:
+            self._ret(ERR_NOT_FOUND)
+            return
+        if not self.writable:
+            self._ret(ERR_PROTECTED)
+            return
+        if new is None:
+            self._ret(ERR_NO_NAME)
+            return
+        other = self._find(new)
+        if other is not None and other != self._ref:
+            self._ret(ERR_EXISTS)
+            return
+        self._close()
+        old = self._ref
+        try:
+            os.rename(os.path.join(self.files, old), os.path.join(self.files, new))
+        except OSError as e:
+            self._note(f"rename failed: {e}")
+            self._ret(ERR_PROTECTED)
+            return
+        t = Transfer(old, os.path.getsize(os.path.join(self.files, new)), "rename")
+        t.new_name = new
+        t.end = t.start
+        self.transfers.append(t)
+        self._ref = new
+        self._ret(0x00)
 
     def _ret(self, code: int) -> None:
         self._send(packet(0x12, bytes([code])))
 
     def _entry(self, host: str | None) -> None:
         if host is None:
-            self._send(packet(0x11, bytes(28)))
+            # no such file: a blank name, as a real drive answers
+            self._send(packet(0x11, bytes(27) + b"\x9d"))
             return
         size = min(os.path.getsize(os.path.join(self.files, host)), 0xFFFF)
         self._send(packet(0x11, tpdd_name(host) + b"F" + size.to_bytes(2, "big") + b"\x9d"))
@@ -290,25 +418,37 @@ class TPDD:
                 self._ref = self._list[0] if self._list else None
                 self._entry(self._ref)
             elif form == 0:
-                want = data[:24].decode("latin-1").replace(" ", "").upper()
-                self._ref = next((f for f in os.listdir(self.files)
-                                  if tpdd_name(f) and f.upper() == want), None)
+                self._want = host_name(data[:24])
+                self._ref = self._find(self._want)
                 self._entry(self._ref)
             else:
                 self._ret(0x36)
-        elif cmd == 0x01 and self.files is not None:
-            if self._ref is None or data[:1] != b"\x03":
-                self._ret(0x10)
+        elif cmd == 0x01 and self.files is not None and len(data) == 1:
+            self._open(data[0])
+        elif cmd == 0x04 and self.files is not None:
+            if not self._fh or self._mode == 3:
+                self._ret(ERR_OPEN_MODE)
             else:
-                self._close()
-                path = os.path.join(self.files, self._ref)
-                self._fh = open(path, "rb")
-                self.transfers.append(Transfer(self._ref, os.path.getsize(path)))
+                try:
+                    self._fh.write(data)
+                    self._fh.flush()
+                except OSError as e:
+                    self._note(f"write failed: {e}")
+                    self._ret(ERR_FULL)
+                    return
+                t = self.transfers[-1]
+                t.pos = t.size = self._fh.tell()
+                t.sent += len(data)
+                t.last = time.monotonic()
                 self._ret(0x00)
+        elif cmd == 0x05 and self.files is not None:
+            self._delete()
+        elif cmd == 0x0D and self.files is not None and len(data) >= 24:
+            self._rename(host_name(data[:24]))
         elif cmd == 0x02:
             self._close()
             self._ret(0x00)
-        elif cmd == 0x03 and self._fh:
+        elif cmd == 0x03 and self._fh and self._mode == 3:
             chunk = self._fh.read(128)
             t = self.transfers[-1]
             t.pos, t.last = self._fh.tell(), time.monotonic()
@@ -392,6 +532,8 @@ def main() -> int:
     ap.add_argument("--port", help="serve a real serial port (e.g. /dev/cu.usbserial-XXXX on macOS, /dev/ttyUSB0 on Linux) instead of a pty")
     ap.add_argument("--gap", type=float, metavar="MS",
                     help="pause after each byte sent (default 1 ms on a pty, none on --port)")
+    ap.add_argument("--write", action="store_true",
+                    help="let the computer save, delete and rename files in --files")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each command")
     args = ap.parse_args()
     if not args.image and not args.files:
@@ -400,7 +542,7 @@ def main() -> int:
     drive = 2 if args.image and args.image.lower().endswith(".pdd2") else 1
     if args.port and args.link:
         ap.error("give --link or --port, not both")
-    drive_ = TPDD(image, drive, args.files, args.port, args.gap).start()
+    drive_ = TPDD(image, drive, args.files, args.port, args.gap, args.write).start()
     print(f"TPDD{drive} emulator on {drive_.path}")
     if args.link:
         if os.path.islink(args.link):

@@ -16,9 +16,12 @@ VirtualT on a pseudo-terminal, and watch the transfers as they happen.
     python3 tools/tpddemu_gui.py
 
 Pick the folder, the serial port (or "VirtualT (pseudo-terminal)") and
-press Start. The window lists the files the computer will see, shows the
-file being read with a progress bar, keeps a list of finished transfers,
-and on a serial port shows the cable's lines from the far computer and
+press Start. With "Let the computer save, delete and rename files" ticked,
+the computer can also save files to the folder (TS-DOS Save, Kill and
+Name); otherwise the drive acts as a write-protected disk. The window
+lists the files the computer will see, shows the file being read (with a
+progress bar) or saved, keeps a list of finished transfers, saves,
+deletes and renames, and on a serial port shows the cable's lines from the far computer and
 how many bytes have come in, which tells a cable problem from a protocol
 one. macOS and Linux (the emulator uses termios). Needs Python 3.7+ with
 Tk (python.org installers include it; Homebrew: brew install python-tk;
@@ -56,7 +59,12 @@ def serial_ports() -> list[str]:
 
 
 def size_text(n: int) -> str:
-    return f"{n:,} bytes" if n < 10240 else f"{n / 1024:,.1f}K"
+    return f"{n:,}" if n < 10240 else f"{n / 1024:,.1f}K"
+
+
+def amount(n: int) -> str:
+    """size_text for a sentence: "373 bytes", "83.0K"."""
+    return size_text(n) + (" bytes" if n < 10240 else "")
 
 
 def duration(s: float) -> str:
@@ -71,6 +79,7 @@ class App:
         self.link: str | None = None
         self.seen_log = 0
         self.shown = 0          # transfers already in the history list
+        self.files_seen = 0     # transfers seen by the folder listing
         self.files_sig = None   # folder listing last shown
 
         prefs = self.load_prefs()
@@ -80,6 +89,7 @@ class App:
         self.gap = tk.StringVar(value=prefs.get("gap", "1"))
         self.link_path = tk.StringVar(value=prefs.get("link", "/tmp/z100tpdd"))
         self.show_log = tk.BooleanVar(value=prefs.get("show_log", False))
+        self.writable = tk.BooleanVar(value=prefs.get("writable", True))
 
         f = ttk.Frame(root, padding=12)
         f.grid(sticky="nsew")
@@ -122,6 +132,11 @@ class App:
         ttk.Label(self.link_row, text="Link for VirtualT's \"Other Host Port\"").pack(side="left")
         ttk.Entry(self.link_row, textvariable=self.link_path, width=24).pack(side="left", padx=6)
         r += 1
+        self.write_box = ttk.Checkbutton(
+            f, text="Let the computer save, delete and rename files in the folder",
+            variable=self.writable)
+        self.write_box.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
+        r += 1
 
         # start / stop and the cable
         row = ttk.Frame(f)
@@ -151,7 +166,7 @@ class App:
         cur = ttk.LabelFrame(f, text="Now", padding=8)
         cur.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         cur.columnconfigure(0, weight=1)
-        self.cur_label = ttk.Label(cur, text="Nothing being read.")
+        self.cur_label = ttk.Label(cur, text="No transfer.")
         self.cur_label.grid(row=0, column=0, sticky="w")
         self.bar = ttk.Progressbar(cur, maximum=1000)
         self.bar.grid(row=1, column=0, sticky="ew", pady=(4, 0))
@@ -168,9 +183,10 @@ class App:
         ttk.Label(panes, text="Transfers").grid(row=0, column=1, sticky="w", padx=(10, 0))
         self.files = self.tree(panes, 0, (("name", "Name", 110), ("size", "Size", 80)))
         self.files.tag_configure("hidden", foreground="gray55")
-        self.hist = self.tree(panes, 1, (("name", "File", 100), ("size", "Size", 75),
-                                         ("got", "Read", 60), ("time", "Time", 60),
-                                         ("rate", "Speed", 80), ("state", "", 90)), padx=(10, 0))
+        self.hist = self.tree(panes, 1, (("name", "File", 95), ("kind", "", 65),
+                                         ("size", "Size", 60), ("got", "Moved", 60),
+                                         ("time", "Time", 50), ("rate", "Speed", 75),
+                                         ("state", "", 110)), padx=(10, 0))
         r += 1
 
         # the protocol log
@@ -202,7 +218,7 @@ class App:
         t = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=8)
         for key, text, width in columns:
             t.heading(key, text=text)
-            t.column(key, width=width, anchor="w" if key in ("name", "state") else "e")
+            t.column(key, width=width, anchor="w" if key in ("name", "kind", "state") else "e")
         t.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(frame, command=t.yview)
         sb.grid(row=0, column=1, sticky="ns")
@@ -223,7 +239,8 @@ class App:
             with open(PREFS, "w") as fh:
                 json.dump({"folder": self.folder.get(), "image": self.image.get(),
                            "port": self.port.get(), "gap": self.gap.get(),
-                           "link": self.link_path.get(), "show_log": self.show_log.get()}, fh)
+                           "link": self.link_path.get(), "show_log": self.show_log.get(),
+                           "writable": self.writable.get()}, fh)
         except OSError:
             pass
 
@@ -261,6 +278,7 @@ class App:
         self.start_btn.configure(state="disabled" if running else "normal")
         self.stop_btn.configure(state="normal" if running else "disabled")
         self.port_box.configure(state="disabled" if running else "normal")
+        self.write_box.configure(state="disabled" if running else "normal")
 
     # running the drive
 
@@ -282,7 +300,8 @@ class App:
         try:
             image = open(image_path, "rb").read() if image_path else None
             kind = 2 if image_path and image_path.lower().endswith(".pdd2") else 1
-            self.drive = tpddemu.TPDD(image, kind, folder, None if port == PTY else port, gap).start()
+            self.drive = tpddemu.TPDD(image, kind, folder, None if port == PTY else port, gap,
+                                      self.writable.get() and folder is not None).start()
         except OSError as e:
             self.drive = None
             messagebox.showerror("Couldn't start", str(e))
@@ -299,8 +318,9 @@ class App:
                 self.link = None
         where = (f"{self.link} → {self.drive.path}" if self.link else self.drive.path)
         self.status.configure(text=f"Serving as a TPDD{kind} on {where}"
-                              + (" at 19200 baud." if port != PTY else "."))
-        self.seen_log = self.shown = 0
+                              + (" at 19200 baud" if port != PTY else "")
+                              + (", read and write." if self.drive.writable else ", read only."))
+        self.seen_log = self.shown = self.files_seen = 0
         self.hist.delete(*self.hist.get_children())
         self.set_log("")
         self.save_prefs()
@@ -376,31 +396,52 @@ class App:
         cur = ts[-1] if ts and not ts[-1].done else None
         if cur:
             now = time.monotonic()
-            frac = cur.pos / cur.size if cur.size else 1
             rate = cur.sent / max(now - cur.start, 1e-6)
-            left = (cur.size - cur.pos) / rate if rate and cur.pos < cur.size else 0
             idle = now - cur.last
-            msg = (f"Reading {cur.name}: {size_text(cur.pos)} of {size_text(cur.size)} "
-                   f"({frac:.0%}), {rate:,.0f} bytes/s")
-            if left and idle < 2:
-                msg += f", about {duration(left)} left"
+            if cur.kind == "read":
+                frac = cur.pos / cur.size if cur.size else 1
+                left = (cur.size - cur.pos) / rate if rate and cur.pos < cur.size else 0
+                msg = (f"Reading {cur.name}: {amount(cur.pos)} of {amount(cur.size)} "
+                       f"({frac:.0%}), {rate:,.0f} bytes/s")
+                if left and idle < 2:
+                    msg += f", about {duration(left)} left"
+                self.bar.configure(mode="determinate", value=frac * 1000)
+            else:
+                # the computer doesn't say how long the file will be
+                verb = "Saving" if cur.kind == "write" else "Adding to"
+                msg = f"{verb} {cur.name}: {amount(cur.sent)} received, {rate:,.0f} bytes/s"
+                if cur.kind == "append":
+                    msg += f" (file now {amount(cur.size)})"
+                self.bar.configure(mode="indeterminate")
+                if idle < 2:
+                    self.bar.step(15)
             if idle >= 2:
                 msg += f"; waiting for the computer ({duration(idle)})"
             self.cur_label.configure(text=msg)
-            self.bar.configure(value=frac * 1000)
         else:
-            self.cur_label.configure(text="Nothing being read.")
-            self.bar.configure(value=0)
+            self.cur_label.configure(text="No transfer.")
+            self.bar.configure(mode="determinate", value=0)
         # finished transfers go into the list once, newest at the top
         while self.shown < len(ts) and ts[self.shown].done:
-            t = ts[self.shown]
-            took = t.end - t.start
-            whole = t.sent >= t.size
-            self.hist.insert("", 0, values=(
-                t.name, size_text(t.size), f"{t.sent / t.size:.0%}" if t.size else "-",
-                duration(took), f"{t.sent / max(took, 1e-6):,.0f} B/s",
-                "done" if whole else "partly read"))
+            self.hist.insert("", 0, values=self.history_row(ts[self.shown]))
             self.shown += 1
+        if len(ts) > self.files_seen:
+            self.files_seen = len(ts)
+            self.files_sig = None  # a save, delete or rename changes the folder
+
+    @staticmethod
+    def history_row(t) -> tuple:
+        took = t.end - t.start
+        speed = f"{t.sent / max(took, 1e-6):,.0f} B/s" if t.sent else ""
+        if t.kind == "read":
+            return (t.name, "read", size_text(t.size), f"{t.sent / t.size:.0%}" if t.size else "-",
+                    duration(took), speed, "done" if t.sent >= t.size else "partly read")
+        if t.kind in ("write", "append"):
+            return (t.name, "saved" if t.kind == "write" else "added", size_text(t.size),
+                    size_text(t.sent), duration(took), speed, "done")
+        if t.kind == "delete":
+            return (t.name, "deleted", size_text(t.size), "", "", "", "")
+        return (t.name, "renamed", size_text(t.size), "", "", "", f"now {t.new_name}")
 
     def show_new_log(self):
         new = self.drive.log[self.seen_log:]

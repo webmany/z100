@@ -16,7 +16,7 @@ need Tk. Run them from the top of the repository, as below. On Windows, use
 | [`asm85.py`](#asm85py-the-8085-assembler) | 8080/8085 assembler that builds `src/z100.asm` |
 | [`menuconfig.py`](#menuconfigpy-build-options) | Text menu for the build options (`make menuconfig`) |
 | [`tpddemu.py`](#tpddemupy-the-tpdd-emulator) | TPDD1/TPDD2 emulator, on a serial port or a pseudo-terminal for VirtualT |
-| [`tpddemu_gui.py`](#tpddemu_guipy-the-emulator-window) | Window for the emulator: choose a folder and port, watch transfers |
+| [`tpddemu_gui.py`](#tpddemu_guipy-the-emulator-window) | Window for the emulator: choose a folder and port, allow saving, watch transfers |
 | [`rexflash.py`](#rexflashpy-rex-flash-images) | Lists, installs and removes images in a REX flash image file |
 | [`zstory.py`](#zstorypy-test-stories) | Python library for writing small version 3 test stories |
 
@@ -122,6 +122,7 @@ them, but a variable given on make's command line still wins.
 
 ```bash
 python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v   # a real machine
+python3 tools/tpddemu.py --files ~/saves --port /dev/cu.usbserial-XXXX --gap 1 --write # and let it save
 python3 tools/tpddemu.py --files ~/stories --link /tmp/z100tpdd                       # VirtualT
 python3 tools/tpddemu.py --image ZORK1.pdd1 --link /tmp/z100tpdd                      # a story disk
 ```
@@ -132,8 +133,16 @@ TPDD2). The computer can be on a serial port (`--port`: 19200 baud, 8N1,
 on a null-modem cable; on Linux, `/dev/ttyUSB0` for example), or VirtualT
 on a pseudo-terminal: `--link` makes a fixed path for VirtualT's "Other
 Host Port". It answers TS-DOS, REX Manager and `Z100.CO`: directory, open,
-read, Seek, and TPDD1 FDC-mode and TPDD2 sector reads. It serves files for
-reading only. `--gap MS` pauses after each byte sent. 1 ms is the default
+read, Seek, and TPDD1 FDC-mode and TPDD2 sector reads.
+
+Without `--write` the folder is read only: the drive answers saves,
+deletes and renames as a write-protected disk would. With `--write` the
+computer can also save files into the folder (a new file, or one written
+over), add to the end of a file, delete files and rename them, which is
+what TS-DOS's Save, Kill and Name do. Files are saved under the name the
+computer gives, in capitals (`NOTES.DO`). Names that aren't 6.2, or that
+try to leave the folder, are refused. A story disk image (`--image`) is
+always read only. `--gap MS` pauses after each byte sent. 1 ms is the default
 on a pseudo-terminal, and you need it on a real port for REX Manager and
 TS-DOS loads. `-v` prints each drive command. It runs on macOS and Linux
 (it uses termios).
@@ -148,7 +157,7 @@ Choose the folder to serve (and, if you like, a z100 story disk image,
 python3 tools/tpddemu_gui.py
 ```
 
-![The TPDD emulator window serving a folder on a pseudo-terminal for VirtualT: the files the computer sees, ZORK10.bx being read at 86% with a progress bar, speed and time left, and the bytes in and out](../docs/tpddemu_gui.png)
+![The TPDD emulator window serving a folder for VirtualT with saving allowed: GAME.DO being saved, and a history of a partial read of ZORK1.Z3, a deleted NOTES.DO, Z100.BA renamed to LOADER.BA, and ADVENT.DO saved and then added to](../docs/tpddemu_gui.png)
 
 **Port** lists the serial ports, USB-serial adapters first, for a real
 Model 100 or PC-8201A on a null-modem cable (19200 baud, 8N1). The last
@@ -156,7 +165,10 @@ choice, "VirtualT (pseudo-terminal)", serves VirtualT instead. The window
 makes the link named under it (`/tmp/z100tpdd` by default). Enter that path
 in VirtualT's serial port setup as "Other Host Port". **Gap** is the
 pause after each byte sent, in milliseconds. 1 ms has worked for REX
-Manager and TS-DOS loads on a real Model 100.
+Manager and TS-DOS loads on a real Model 100. **Let the computer save,
+delete and rename files in the folder** is the window's `--write`: when it
+isn't ticked, the folder is read only. It can't be changed while the
+emulator runs.
 
 While it runs, the window shows:
 
@@ -164,10 +176,15 @@ While it runs, the window shows:
   lists them. Names that aren't 6.2 (such as `ZORK1.DAT`) are dimmed,
   because the drive doesn't serve them.
 - **Now**: the file being read, with a progress bar, how much has been read,
-  the speed and the time left. If the computer pauses for 2 s or more, it
-  says how long it has been waiting.
-- **Transfers**: each file once it's closed, with its size, how much of it
-  was read, the time, the speed, and "done" or "partly read".
+  the speed and the time left. For a file being saved, how much has come
+  in and the speed: the computer doesn't say how long the file will be,
+  so the bar only moves to show bytes are arriving. If the computer pauses
+  for 2 s or more, it says how long it has been waiting.
+- **Transfers**, newest first: each file read ("done" or "partly read",
+  with how much of it), saved, or added to, with its size, the bytes
+  moved, the time and the speed, plus each delete and rename (with the
+  new name). The file list updates as files are saved, deleted or
+  renamed.
 - **From the computer**: on a serial port, the CTS, DSR and CD lines (the
   far computer's RTS and DTR through the null-modem cable) and the bytes
   in and out. If REX Manager or TS-DOS says the drive doesn't answer and
@@ -180,10 +197,6 @@ The window remembers its settings in `~/.tpddemu_gui.json`. It needs
 Python 3.7+ with Tk (python.org installers include it; Homebrew:
 `brew install python-tk`; Linux: `python3-tk`). Like `tpddemu.py`, it runs
 on macOS and Linux, not Windows.
-
-The emulator serves files for reading only, which is all z100, REX
-Manager and TS-DOS loads need. Saving from the computer to the drive
-isn't supported.
 
 ## Testing
 
