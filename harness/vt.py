@@ -55,6 +55,8 @@ REAL_PREFS = os.path.join(REAL_CONFIG, "virtualt.", "virtualt.prefs")
 EMPTY_PREFS = "; FLTK preferences file format 1.0\n; vendor: virtualt.\n; application: virtualt\n\n[.]\n\n"
 # prefs "<model>_MemMode" value for REX (VirtualT's SETUP_MEM_REX)
 MEM_MODE_REX = 4
+# ... and SETUP_MEM_REXSHARP, REX# (only in VirtualT builds that emulate it)
+MEM_MODE_REXSHARP = 8
 
 
 # VirtualT's model numbers (prefs "Model"), pref-name prefixes and folders.
@@ -68,7 +70,8 @@ def sandbox_vt_dir(home: str) -> str:
 
 
 def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None,
-                 model: str = "m100", com_other: str | None = None) -> str:
+                 model: str = "m100", com_other: str | None = None,
+                 mem_mode: int | None = None) -> str:
     """Build a private $HOME for VirtualT so tests never touch the real setup.
 
     On macOS VirtualT finds "VT Emulation" under $HOME/Documents and FLTK
@@ -84,6 +87,9 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
 
     com_other connects the emulated serial port to that host device (a pty
     from harness/tpdd.py), VirtualT's "Other Host Port" setting.
+
+    mem_mode sets the memory emulation (MEM_MODE_REXSHARP for REX#) instead
+    of the real setup's.
     """
     import shutil
 
@@ -124,6 +130,9 @@ def make_sandbox(home: str, rex_flash: str | None = None, ram: str | None = None
         # it on, since the tests run from REX. Without a flash image VirtualT
         # would complain, so leave it off then (TPDD tests don't need REX).
         prefs = prefs.replace("[.]\n", f"[.]\nm100_MemMode:{MEM_MODE_REX}\n", 1)
+    if mem_mode is not None:
+        prefs = re.sub(r"(?m)^m100_MemMode:.*\n", "", prefs)
+        prefs = prefs.replace("[.]\n", f"[.]\nm100_MemMode:{mem_mode}\n", 1)
     number, prefix, folder = MODELS[model]
     # Always set the model: the real prefs remember whatever model VirtualT
     # last ran as.

@@ -80,7 +80,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
-from vt import DEFAULT_PORT, REAL_VT_DIR, RIGHT, VirtualT, VTError, make_sandbox  # noqa: E402
+from vt import (DEFAULT_PORT, MEM_MODE_REXSHARP, REAL_VT_DIR, RIGHT, VirtualT,  # noqa: E402
+                VTError, make_sandbox)
 
 RIGHT, ENTER, TAB = "\x1c", "\n", "\t"
 
@@ -419,7 +420,11 @@ def run_test(path: str, args) -> bool:
                 disk = open(os.path.join(base, tp["disk"]), "rb").read() if tp.get("disk") else None
                 files = os.path.join(base, tp["files"]) if tp.get("files") else None
                 drive = TPDD(disk, tp.get("drive", 1), files).start()
-            m100 = make_sandbox(home, model=args.model, com_other=drive and drive.path)
+            m100 = make_sandbox(home, model=args.model, com_other=drive and drive.path,
+                                mem_mode=MEM_MODE_REXSHARP if args.rex_sharp else None)
+            if args.rex_sharp:
+                from rexsharp import flash_image
+                open(os.path.join(m100, "rex_flash.bin"), "wb").write(flash_image(args.model))
             if spec.get("rex"):
                 prepare_rex(spec, base, m100)
             try:
@@ -464,6 +469,9 @@ def main() -> int:
                          "pc8201 = NEC PC-8201A, t200 = Tandy 200)")
     ap.add_argument("--status-line", action=argparse.BooleanOptionalAction, default=True,
                     help="--no-status-line: z100 was built with STATUS=0 (8 text rows)")
+    ap.add_argument("--rex-sharp", action="store_true",
+                    help="emulate REX# (z100 built with REX=sharp); needs a VirtualT with REX# "
+                         "emulation in $VIRTUALT (see harness/rexsharp.py)")
     ap.add_argument("--co", help="Z100.CO to use in TPDD tests instead of the spec's "
                                  "(e.g. build/pc8201/Z100.CO)")
     args = ap.parse_args()

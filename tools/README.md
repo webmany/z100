@@ -200,11 +200,12 @@ This edits a REX flash image file, such as VirtualT's 1 MB
 `ls` lists the images and the free sectors. `install` puts each 32K block
 in the first free sector and adds it to the directory, named after its
 file (`ZORK10.bx` becomes `ZORK10`). `rm` removes blocks by those names,
-one per block. Every change is copied to sector 1 too, REX's directory
-backup, or REX Manager says "Directories are different". The tool finds
-the directory at 4400h (REX v4.8 and older, VirtualT's REX image) or
-6400h (v4.9+) by itself. For REX#, give `--namdir 0x6100`. The test
-harness uses it to load games into VirtualT.
+one per block. On REX 4.x every change is copied to sector 1 too, REX's
+directory backup, or REX Manager says "Directories are different"; REX#
+has no backup. The tool finds the directory at 4400h (REX v4.8 and older,
+VirtualT's REX image), 6400h (v4.9+) or 6100h (REX#) by itself;
+`--namdir` overrides that. The test harness uses it to load games into
+VirtualT.
 
 ### zstory.py: test stories
 

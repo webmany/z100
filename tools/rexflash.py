@@ -12,14 +12,15 @@
 """Inspect and edit a REX flash image (VirtualT's rex_flash.bin, 1MB = 32 x 32K).
 
 REX keeps a directory of 16-byte entries in sector 0 (at 4400h for REX v4.8 and
-below, 6400h for v4.9+):
+below, 6400h for v4.9+, 6100h for REX#):
     byte 0     C0h | sector number   (FFh ends the directory)
     bytes 1-6  name, e.g. "TS-DOS"
     byte 7     type (01 = option ROM image)
-    bytes 8-11 10 81 01 01 (copied from existing ROM entries)
-Images are stored raw, one per 32K sector. Sector 1 (SYSBAK) is a byte-for-byte
-backup of sector 0; REX Manager complains "Directories are different" unless
-both match, so every directory change is mirrored there.
+    bytes 8-11 10 81 01 01 (REX# 1A 81 01 01; copied from existing ROM entries)
+Images are stored raw, one per 32K sector. On REX 4.x sector 1 (SYSBAK) is a
+byte-for-byte backup of sector 0; REX Manager complains "Directories are
+different" unless both match, so every directory change is mirrored there.
+REX# keeps no backup.
 
     rexflash.py FLASH ls
     rexflash.py FLASH install A0.bx A1.bx ...  [--namdir 0x4400]
@@ -37,6 +38,8 @@ NSECTORS = 32
 ENTRY = 16
 FIRST_FREE = 6           # z100 only looks at sectors 6..31
 ROM_ENTRY_TAIL = bytes([0x01, 0x10, 0x81, 0x01, 0x01]) + b"\xff" * 4
+SHARP_ENTRY_TAIL = bytes([0x01, 0x1A, 0x81, 0x01, 0x01]) + b"\xff" * 4
+SHARP_NAMDIR = 0x6100    # REX#
 
 
 class FlashError(Exception):
@@ -51,11 +54,16 @@ class RexFlash:
         self.namdir = namdir if namdir is not None else self.detect_namdir()
 
     def detect_namdir(self) -> int:
-        for cand in (0x4400, 0x6400):
+        for cand in (0x4400, 0x6400, SHARP_NAMDIR):
             b = self.data[cand]
             if b != 0xFF and b & 0xC0 == 0xC0 and 32 <= self.data[cand + 1] < 127:
                 return cand
-        raise FlashError("no REX directory at 4400h or 6400h; pass --namdir")
+        raise FlashError("no REX directory at 4400h, 6400h or 6100h; pass --namdir")
+
+    @property
+    def sharp(self) -> bool:
+        """A REX# image (directory at 6100h, no SYSBAK backup)."""
+        return self.namdir == SHARP_NAMDIR
 
     def entries(self) -> list[tuple[int, int, str, int]]:
         """(directory offset, sector, name, type)"""
@@ -80,6 +88,8 @@ class RexFlash:
         return [s for s in range(FIRST_FREE, NSECTORS) if s not in used and self.sector_empty(s)]
 
     def _mirror_backup(self) -> None:
+        if self.sharp:
+            return
         start, end = self.namdir, self.namdir + 0x1000
         self.data[SECTOR + start:SECTOR + end] = self.data[start:end]
 
@@ -96,7 +106,8 @@ class RexFlash:
         s = free[0]
         self.data[s * SECTOR:(s + 1) * SECTOR] = image
         off = self._end()
-        entry = bytes([0xC0 | s]) + name.ljust(6).encode("ascii") + ROM_ENTRY_TAIL
+        entry = bytes([0xC0 | s]) + name.ljust(6).encode("ascii") + (
+            SHARP_ENTRY_TAIL if self.sharp else ROM_ENTRY_TAIL)
         self.data[off:off + ENTRY] = entry
         self._mirror_backup()
         return s

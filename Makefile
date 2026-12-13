@@ -72,12 +72,13 @@ FEATURES = $(if $(filter 0,$(FASTSCREEN)),-nofast)$(if $(filter 0,$(FASTLCD)),-n
 INTERP   = build/z100-$(VARIANT).bin
 # the test runner must know the machine and whether row 8 is a status line
 RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201)$(if $(IS200),--model t200) \
-           $(if $(filter 0,$(STATUS)),--no-status-line)
+           $(if $(filter 0,$(STATUS)),--no-status-line) $(if $(filter sharp,$(REX)),--rex-sharp)
 # TPDD version: the file is Z100.CO on every machine
 CO       = build/$(if $(IS8201),pc8201/)Z100.CO
 TPTEST   = $(RUNTEST) --co $(CO)
-# REX Manager and the BASIC smoke test only run on the Model 100
-TESTS    = tests/far_side.json $(if $(IS8201)$(IS200),,tests/far_side_rexmgr.json harness/tests/smoke.json)
+# REX Manager and the BASIC smoke test only run on the Model 100, and the
+# REX Manager test drives REX 4.x's menus (REX# has its own manager)
+TESTS    = tests/far_side.json $(if $(IS8201)$(IS200),,$(if $(filter sharp,$(REX)),,tests/far_side_rexmgr.json) harness/tests/smoke.json)
 
 all: build/z100-rex48.bin build/z100-rex49.bin \
      build/z100-t200-rex48.bin build/z100-t200-rex49.bin \

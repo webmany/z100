@@ -27,7 +27,8 @@ the REX build from blocks loaded by REX Manager, and `Z100.CO` (loaded
 with TS-DOS and started from `Z100.BA`) reading the story as a `.Z3`
 file. The status line, command history and screen were as in VirtualT.
 On a real PC-8201A with REX# 2.1, the REX build (`REX=sharp`) has run
-Zork I from blocks loaded by REX# Manager. The Tandy 200 and a real TPDD
+Zork I from blocks loaded by REX# Manager; the Model 100, Tandy 200 and
+PC-8201A REX# builds pass the self-test in VirtualT's REX# emulation. The Tandy 200 and a real TPDD
 drive have been tested only in VirtualT or against the emulator.
 
 ## Putting a game (.DAT file) into REX
@@ -651,7 +652,22 @@ VirtualT once so the emulation folder exists.
 The REX tests (`make test` and the game tests) need a REX flash image with
 REX's own software, `M100/rex_flash.bin` in the emulation folder; VirtualT
 doesn't come with one. If your preferences don't turn REX on, the sandbox
-does (when that file exists). The TPDD tests (`make test-tpdd`,
+does (when that file exists).
+
+`make REX=sharp test` (with `MODEL=200` or `MODEL=8201` too) runs the
+tests against the REX# build. That needs a VirtualT that emulates REX#,
+the [webmany/VirtualT](https://github.com/webmany/VirtualT) fork:
+point `VIRTUALT` at its binary. The harness builds the fork's default
+REX# 2.2 flash image (its "Create Default Flash") from the fork's
+`src` folder next to that binary, or `VIRTUALT_SRC=<folder>`;
+`REX_FLASH=<image>` uses an image of your own. The REX Manager test is
+left out, since REX# has its own manager.
+
+```bash
+VIRTUALT=~/VirtualT/virtualt make REX=sharp test
+```
+
+The TPDD tests (`make test-tpdd`,
 `test-zork1-tpdd`) don't use REX, so they run on a fresh VirtualT install.
 On Linux the harness runs VirtualT as an X11 program (`FLTK_BACKEND=x11`, on
 XWayland under Wayland), so its window can be captured for screenshots.
