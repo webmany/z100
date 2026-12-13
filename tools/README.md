@@ -157,7 +157,7 @@ Choose the folder to serve (and, if you like, a z100 story disk image,
 python3 tools/tpddemu_gui.py
 ```
 
-![The TPDD emulator window serving a folder for VirtualT with saving allowed: GAME.DO being saved, and a history of a partial read of ZORK1.Z3, a deleted NOTES.DO, Z100.BA renamed to LOADER.BA, and ADVENT.DO saved and then added to](../docs/tpddemu_gui.png)
+![The TPDD emulator window serving a folder for VirtualT with saving allowed: ZORK1.Z3 being read at 57% with a progress bar, speed and time left, and a history of a partial read, a deleted NOTES.DO, Z100.BA renamed to LOADER.BA, ADVENT.DO saved and then added to, and GAME.DO saved](../docs/tpddemu_gui.png)
 
 **Port** lists the serial ports, USB-serial adapters first, for a real
 Model 100 or PC-8201A on a null-modem cable (19200 baud, 8N1). The last
