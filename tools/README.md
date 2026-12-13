@@ -1,6 +1,144 @@
 # tools
 
-## tpddemu_gui.py: the TPDD emulator window
+The Python tools that build z100, package games for it, and serve them to
+a Model 100, Tandy 102, Tandy 200 or NEC PC-8201A. All of them need Python
+3.7 or later and nothing outside the standard library. The two windows also
+need Tk. Run them from the top of the repository, as below. On Windows, use
+`py` in place of `python3`. Each command-line tool prints its options with
+`--help`.
+
+| File | What it does |
+|---|---|
+| [`z100pkg_gui.py`](#z100pkg_guipy-the-packager-window) | Window: package a game for REX or a TPDD, with no `make` needed |
+| [`z100pkg.py`](#z100pkgpy-story-to-rex-blocks) | Story → REX blocks (`NAME0.BX` …) |
+| [`z100disk.py`](#z100diskpy-story-to-tpdd-files) | Story → TPDD story disk image, or 512-byte split files |
+| [`z100co.py`](#z100copy-build-z100co) | Builds `Z100.CO` and `Z100.BA`, the TPDD version |
+| [`asm85.py`](#asm85py-the-8085-assembler) | 8080/8085 assembler that builds `src/z100.asm` |
+| [`menuconfig.py`](#menuconfigpy-build-options) | Text menu for the build options (`make menuconfig`) |
+| [`tpddemu.py`](#tpddemupy-the-tpdd-emulator) | TPDD1/TPDD2 emulator, on a serial port or a pseudo-terminal for VirtualT |
+| [`tpddemu_gui.py`](#tpddemu_guipy-the-emulator-window) | Window for the emulator: choose a folder and port, watch transfers |
+| [`rexflash.py`](#rexflashpy-rex-flash-images) | Lists, installs and removes images in a REX flash image file |
+| [`zstory.py`](#zstorypy-test-stories) | Python library for writing small version 3 test stories |
+
+## Packaging games
+
+### z100pkg_gui.py: the packager window
+
+```bash
+python3 tools/z100pkg_gui.py
+```
+
+Choose an Infocom `.DAT` (or `.z3`) story, then whether it goes on REX or a
+TPDD drive, the machine, the REX version (v4.8 and older, v4.9+, or REX#)
+or the TPDD story format, and whether to have the status line. The window
+checks the story first: its version (z100 runs version 3 only), how many REX
+blocks it needs, and about how much free RAM it wants. Then it writes the
+files. When `src/z100.asm` is in its usual place, the window assembles the
+matching interpreter itself. Otherwise, under **Or use file**, choose an
+assembled interpreter (`.bin` for REX, `Z100.CO` for a TPDD). The main
+README's "The easy way: the packager window" has a screenshot and more.
+
+### z100pkg.py: story to REX blocks
+
+```bash
+python3 tools/z100pkg.py ZORK1.DAT --interp build/z100-rex49.bin --name ZORK1 -o build/rex
+```
+
+This splits a story into up to five 32K REX blocks, `ZORK10.BX` to
+`ZORK1n.BX`. Block 0 holds the interpreter and the start of the story,
+and the other blocks hold the rest. `--interp` is an assembled
+interpreter for your machine and REX version (`make` builds them in
+`build/`). `--name` is up to 5 capitals or digits, the name REX Manager
+shows (default: the story's file name). It's a Python port of v0.1's
+`z100pkg.c` and writes the same bytes.
+
+### z100disk.py: story to TPDD files
+
+```bash
+python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --drive 1 -o ZORK1.pdd1   # TPDD1 story disk
+python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --drive 2 -o ZORK1.pdd2   # TPDD2 story disk
+python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --split OUTDIR            # 512-byte files
+```
+
+These are for `Z100.CO`, the TPDD version. A story disk image holds one
+story in z100's own layout, read by sector, in the dl2 emulator's
+`.pdd1`/`.pdd2` formats. A TPDD1 disk holds stories up to 102,144 bytes,
+and a TPDD2 disk holds any version 3 story. `--split` instead writes
+`ZORK00.DO`, `ZORK01.DO`, … for drives that serve files but can't seek or
+read sectors, such as the Backpack Drive. For an emulator that can seek
+(`tpddemu.py`, for one), no tool is needed: copy the story to the drive as
+`NAME.Z3`.
+
+## Building z100
+
+### z100co.py: build Z100.CO
+
+```bash
+python3 tools/z100co.py src/z100.asm -o build/Z100.CO               # Model 100 / Tandy 102
+python3 tools/z100co.py src/z100.asm -o build/pc8201/Z100.CO -D pc8201=1  # NEC PC-8201A
+```
+
+This assembles z100 with `tpdd=1` so that its code ends just below
+MAXRAM. It writes `Z100.CO`, plus `Z100.BA` next to it, a short BASIC
+loader made for that build. Pick `Z100.BA` in the menu to start z100.
+The tool prints the load address and the `CLEAR … CALL` line, for starting
+it by hand. `make co` runs it. `-D` takes the same build options as
+`asm85.py`, such as `-D statusline=0`.
+
+### asm85.py: the 8085 assembler
+
+```bash
+python3 tools/asm85.py src/z100.asm --bin build/z100.bin --lst build/z100.lst \
+    --start 0 --end 0x7fff -D namdir=06400h
+```
+
+A small two-pass 8080/8085 assembler for the syntax of VirtualT's IDE
+assembler, as far as `src/z100.asm` uses it: `equ`, `org`, `db`, `dw`,
+`ds`, `if`/`else`/`endif`, `error`, the usual number forms (`0FFh`,
+`0xFF`, `1010b`, `'c'`) and expressions. `-o` writes Intel hex, `--bin`
+a binary image from `--start` to `--end`, and `--lst` a listing.
+`-D NAME=VALUE` overrides an `equ`. That's how the Makefile picks the REX
+directory (`namdir`: `04400h`, `06400h` or `06100h` for REX#), the machine
+(`pc8201=1`, `t200=1`) and the features (`statusline`, `fastscreen`,
+`fastlcd`, `cmdkeys`, `transcript`, `debug`). It reproduces v0.1's
+`z100.hex` byte for byte. Normally `make` runs it.
+
+### menuconfig.py: build options
+
+```bash
+make menuconfig      # or: python3 tools/menuconfig.py
+make showconfig      # or: python3 tools/menuconfig.py --show
+```
+
+A text menu for the machine, REX or TPDD build, REX directory, status
+line, features and debug checks. Up/down picks an option, space, Enter or
+left/right changes it, S saves, Q quits and D restores the defaults. The
+choices go into `.config` as make variables. Every `make` command reads
+them, but a variable given on make's command line still wins.
+
+## Serving games over a cable
+
+### tpddemu.py: the TPDD emulator
+
+```bash
+python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v   # a real machine
+python3 tools/tpddemu.py --files ~/stories --link /tmp/z100tpdd                       # VirtualT
+python3 tools/tpddemu.py --image ZORK1.pdd1 --link /tmp/z100tpdd                      # a story disk
+```
+
+This acts as a Tandy Portable Disk Drive, serving the files in a folder
+(`--files`) and/or a story disk image (`--image`; a `.pdd2` makes it a
+TPDD2). The computer can be on a serial port (`--port`: 19200 baud, 8N1,
+on a null-modem cable; on Linux, `/dev/ttyUSB0` for example), or VirtualT
+on a pseudo-terminal: `--link` makes a fixed path for VirtualT's "Other
+Host Port". It answers TS-DOS, REX Manager and `Z100.CO`: directory, open,
+read, Seek, and TPDD1 FDC-mode and TPDD2 sector reads. It serves files for
+reading only. `--gap MS` pauses after each byte sent. 1 ms is the default
+on a pseudo-terminal, and you need it on a real port for REX Manager and
+TS-DOS loads. `-v` prints each drive command. It runs on macOS and Linux
+(it uses termios).
+
+### tpddemu_gui.py: the emulator window
 
 `tpddemu_gui.py` runs the TPDD emulator in `tpddemu.py` in a window.
 Choose the folder to serve (and, if you like, a z100 story disk image,
@@ -46,3 +184,45 @@ on macOS and Linux, not Windows.
 The emulator serves files for reading only, which is all z100, REX
 Manager and TS-DOS loads need. Saving from the computer to the drive
 isn't supported.
+
+## Testing
+
+### rexflash.py: REX flash images
+
+```bash
+python3 tools/rexflash.py rex_flash.bin ls
+python3 tools/rexflash.py rex_flash.bin install build/rex/ZORK1?.bx
+python3 tools/rexflash.py rex_flash.bin rm ZORK10 ZORK11 ZORK12
+```
+
+This edits a REX flash image file, such as VirtualT's 1 MB
+`rex_flash.bin`: 32 sectors of 32K, with REX's directory in sector 0.
+`ls` lists the images and the free sectors. `install` puts each 32K block
+in the first free sector and adds it to the directory, named after its
+file (`ZORK10.bx` becomes `ZORK10`). `rm` removes blocks by those names,
+one per block. Every change is copied to sector 1 too, REX's directory
+backup, or REX Manager says "Directories are different". The tool finds
+the directory at 4400h (REX v4.8 and older, VirtualT's REX image) or
+6400h (v4.9+) by itself. For REX#, give `--namdir 0x6100`. The test
+harness uses it to load games into VirtualT.
+
+### zstory.py: test stories
+
+A Python library, with no command line, for building small version 3
+Z-machine story files to test the interpreter. A story is written as
+calls (`print_`, `add`, `call`, `je` with branches to labels, …),
+routines can be placed at chosen addresses (to land in a given REX block),
+and `build()` returns the story file's bytes:
+
+```python
+from zstory import Story, SP, L, G
+s = Story()
+s.print_("hello"); s.new_line()
+s.add(5, 2, store=SP); s.print_num(SP)
+s.quit()
+open("t.z3", "wb").write(s.build())
+```
+
+The tests' stories in `tests/stories/` use it, and `make stories` builds
+them. For example, `far_side.py` is the self-test that spans all five REX
+blocks.
