@@ -16,7 +16,12 @@ key and terminate. When "enter" is typed after a line starting with RUN, it
 "prints" the lines of --script to the LCD as lcdwrite events, scrolling like
 the real 8x40 screen.
 
-    mock_virtualt.py --port 7001 --script tests/far_side.expected
+It stands in for tests that load a file and run it from BASIC, such as the
+BASIC smoke test; REX and TPDD tests need a real VirtualT. From the top
+folder:
+
+    python3 harness/mock_virtualt.py --port 7001 --script harness/tests/smoke.expected &
+    python3 harness/run_test.py --no-launch --port 7001 harness/tests/smoke.json
 """
 
 import argparse
