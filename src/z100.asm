@@ -39,24 +39,6 @@
 ;   It - by Marnix Klooster)
 
 
-;  TODO
-;
-; * clean up!
-; * support character codes > 126 i.e.
-;   keypad 0 to 9
-;   "extra characters"
-;   (cursor up/down and function keys
-;   are handled while typing: see
-;   getline. Version 3 games can't
-;   receive them as codes.)
-; * review references, make sure this
-;   program conforms to the standard
-;   as best it can
-; * (transcript, output stream 2: done,
-;   see tchar)
-; * ?support cmd file in stream 1?
-
-
 ; ********** RAM CONTENTS *********** ;
 ;                                     ;
 ; (See http://www.club100.org/library/doc/ramabout.html) ;
@@ -420,7 +402,7 @@ nfkeys equ 8      ;F1-F8
     endif
 
 ; *********** CONSTANTS ************* ;
-stksize equ 200 ;TODO analyze size
+stksize equ 200
 ;NOTE zstksize is bounds-checked using
 ; a bit mask in some places - don't
 ; change zstksize without fixing that
@@ -920,7 +902,6 @@ inttp: ;timer pulse
     di
     jmp inttp2
 ;;;0040h OPT ROM needs 54, 43 here
-;;; TODO does it?  Why?
     db 54,43
 ;0042h OPT ROM name (5+1 chars)
 ; (packaging program puts it here)
@@ -10438,7 +10419,7 @@ rramint2:
     ret
 rexit:
 ;;exit: ;does reset in STDROM
-    lxi sp,tmpstackend ;temp stack for call  ;; TODO is this still needed?
+    lxi sp,tmpstackend ;temp stack for call
 rexit2:
     di
     lxi h,0 ;intvec = reset
