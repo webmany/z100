@@ -220,6 +220,11 @@ VirtualT's REX image), 6400h (v4.9+) or 6100h (REX#) by itself;
 `--namdir` overrides that. The test harness uses it to load games into
 VirtualT.
 
+Those three addresses are listed once, in `rexflash.py`'s `NAMDIR`; the
+packager window and the harness import it, and the Makefile asks for the
+one it builds with: `python3 tools/rexflash.py --namdir-for 49` prints
+`06400h`.
+
 ### zstory.py: test stories
 
 A Python library, with no command line, for building small version 3

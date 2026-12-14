@@ -27,6 +27,7 @@ from __future__ import annotations
 import os
 import re
 
+from rexflash import SHARP_NAMDIR
 from vt import VIRTUALT_BIN, VTError
 
 SECTOR = 32 * 1024
@@ -77,7 +78,7 @@ def build_image(model: str) -> bytes:
 
     def entry(off: int, kind: int, name: str, block: int, info: bytes = b"") -> None:
         e = bytes([kind]) + name.encode("ascii") + bytes([block]) + info
-        data[0x6100 + off:0x6100 + off + len(e)] = e
+        data[SHARP_NAMDIR + off:SHARP_NAMDIR + off + len(e)] = e
 
     entry(0x00, 0xC0, "SYSTEM", 3)
     entry(0x10, 0xC1, "scrpad", 3)

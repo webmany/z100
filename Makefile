@@ -49,6 +49,7 @@ DISK     = $(PY) tools/z100disk.py
 DRIVE   ?= 1
 # REX v4.8 and below keep the directory at 4400h (VirtualT's REX image);
 # v4.9+ at 6400h, REX# (2.x) at 6100h. REX=49 or REX=sharp builds for those.
+# (The addresses are listed once, in tools/rexflash.py's NAMDIR.)
 REX     ?= 48
 # 100 = TRS-80 Model 100 and Tandy 102 (same ROM entry points); 8201 = NEC PC-8201A;
 # 200 = Tandy 200
@@ -86,9 +87,10 @@ all: build/z100-rex48.bin build/z100-rex49.bin \
      build/z100-rexsharp.bin build/z100-t200-rexsharp.bin build/z100-pc8201-rexsharp.bin
 
 # build/z100-rex48.bin, build/z100-pc8201-rex49-nostatus.bin, ...
-build/z100-%.bin: src/z100.asm tools/asm85.py
+build/z100-%.bin: src/z100.asm tools/asm85.py tools/rexflash.py
 	@mkdir -p build
-	$(ASM) $< -D namdir=$(if $(findstring rex49,$*),06400h,$(if $(findstring rexsharp,$*),06100h,04400h)) \
+	$(ASM) $< -D namdir=$(shell $(PY) tools/rexflash.py --namdir-for \
+	        $(if $(findstring rex49,$*),49,$(if $(findstring rexsharp,$*),sharp,48))) \
 	    -D statusline=$(if $(findstring nostatus,$*),0,1) \
 	    -D pc8201=$(if $(findstring pc8201,$*),1,0) \
 	    -D t200=$(if $(findstring t200,$*),1,0) \

@@ -101,8 +101,7 @@ DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file",
           "split": "512-byte files"}
 
 
-# where each REX version keeps its directory of installed images
-NAMDIR = {"48": 0x4400, "49": 0x6400, "sharp": 0x6100}
+from rexflash import NAMDIR  # noqa: E402  where each REX version keeps its directory
 REX_LABEL = {"48": "REX v4.8", "49": "REX v4.9+", "sharp": "REX#"}
 
 

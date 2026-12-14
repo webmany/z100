@@ -25,6 +25,7 @@ REX# keeps no backup.
     rexflash.py FLASH ls
     rexflash.py FLASH install A0.bx A1.bx ...  [--namdir 0x4400]
     rexflash.py FLASH rm NAME [NAME ...]
+    rexflash.py --namdir-for 48|49|sharp     (prints 04400h etc., for the Makefile)
 """
 
 from __future__ import annotations
@@ -39,7 +40,13 @@ ENTRY = 16
 FIRST_FREE = 6           # z100 only looks at sectors 6..31
 ROM_ENTRY_TAIL = bytes([0x01, 0x10, 0x81, 0x01, 0x01]) + b"\xff" * 4
 SHARP_ENTRY_TAIL = bytes([0x01, 0x1A, 0x81, 0x01, 0x01]) + b"\xff" * 4
-SHARP_NAMDIR = 0x6100    # REX#
+# Where each REX version keeps its directory (z100 is built for one of these:
+# make's REX=48|49|sharp, the "namdir" define). The one list of them: the
+# Makefile, the packager window and the test harness all take it from here.
+NAMDIR = {"48": 0x4400,      # REX v4.8 and older (VirtualT's REX image)
+          "49": 0x6400,      # REX v4.9 and later
+          "sharp": 0x6100}   # REX#
+SHARP_NAMDIR = NAMDIR["sharp"]
 
 
 class FlashError(Exception):
@@ -54,11 +61,12 @@ class RexFlash:
         self.namdir = namdir if namdir is not None else self.detect_namdir()
 
     def detect_namdir(self) -> int:
-        for cand in (0x4400, 0x6400, SHARP_NAMDIR):
+        for cand in NAMDIR.values():
             b = self.data[cand]
             if b != 0xFF and b & 0xC0 == 0xC0 and 32 <= self.data[cand + 1] < 127:
                 return cand
-        raise FlashError("no REX directory at 4400h, 6400h or 6100h; pass --namdir")
+        where = ", ".join(f"{a:04X}h" for a in NAMDIR.values())
+        raise FlashError(f"no REX directory at {where}; pass --namdir")
 
     @property
     def sharp(self) -> bool:
@@ -134,11 +142,19 @@ class RexFlash:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("flash")
-    ap.add_argument("cmd", choices=["ls", "install", "rm"])
+    ap.add_argument("flash", nargs="?")
+    ap.add_argument("cmd", nargs="?", choices=["ls", "install", "rm"])
     ap.add_argument("items", nargs="*")
     ap.add_argument("--namdir", type=lambda s: int(s, 0))
+    ap.add_argument("--namdir-for", choices=NAMDIR, metavar="48|49|sharp",
+                    help="print where that REX version keeps its directory, as the assembler's "
+                         "namdir define (04400h ...), and exit")
     args = ap.parse_args()
+    if args.namdir_for:
+        print(f"0{NAMDIR[args.namdir_for]:04X}h")
+        return 0
+    if not args.cmd:
+        ap.error("give a flash image and ls, install or rm")
     try:
         fl = RexFlash(open(args.flash, "rb").read(), args.namdir)
         if args.cmd == "ls":
