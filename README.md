@@ -328,6 +328,43 @@ drive at a time; swap it to play another game. A story disk holds one
 story, so change disks; split-mode pieces of two games need different
 4-character prefixes, and z100 plays the first it finds.
 
+**Using a story disk (`.pdd1` / `.pdd2`).** A story disk image is a whole
+TPDD floppy in one file, holding one game in z100's layout. Use one when
+the drive can't seek: it's the way to play a story over 64K from a real
+TPDD1, and from a TPDD emulator it plays about as fast as a `.Z3` file
+(see the load times below). Pick `.pdd1` for a TPDD1 and `.pdd2` for a TPDD2; a
+TPDD1 disk holds stories up to 102,144 bytes, a TPDD2 disk any version 3
+story.
+
+1. Make the image, with the packager window (**Story goes on: TPDD disk
+   drive**, then **TPDD1 story disk** or **TPDD2 story disk**) or:
+
+   ```bash
+   python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --drive 1 -o ZORK1.pdd1
+   make GAME=ZORK1.DAT NAME=ZORK1 DRIVE=1 disk      # the same, into build/disks/
+   ```
+
+2. Serve it from a PC with `tools/tpddemu.py --image`, or choose it as the
+   **Disk image** in the [emulator window](tools/README.md#tpddemu_guipy-the-emulator-window).
+   The drive is a TPDD1 or a TPDD2 by the image's extension. Add
+   `--files` with a folder holding `Z100.CO` and `Z100.BA`, and the same
+   drive serves them to TS-DOS while z100 reads the story from the image:
+
+   ```bash
+   python3 tools/tpddemu.py --image ZORK1.pdd1 --files ~/z100 --port /dev/cu.usbserial-XXXX --gap 1
+   ```
+
+   Keep `.Z3` files and split-mode pieces out of that folder: z100 looks
+   for those first. The dl2 emulator serves these images too. For a real
+   drive, the image has to be written to a floppy with a tool that writes
+   TPDD disk images.
+3. Load `Z100.CO` and `Z100.BA` and pick `Z100.BA` in the menu, as above.
+   z100 finds the story disk and starts the game.
+
+The emulator never writes to an image, so the game's saves and transcripts
+go in RAM as usual; on a real story disk, don't save other files to it. To
+change games, serve another image (or change floppies).
+
 **RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
 other files has room for that and a 10-page cache with Zork I; every other
