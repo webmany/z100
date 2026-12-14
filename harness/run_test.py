@@ -216,8 +216,15 @@ class Runner:
         self.until("Group<TAB>", 20, "REX Manager")
         vt.type_text(TAB)
         self.until("Group<TAB>:ROM", 10, "ROM group")
-        names = [w for r in vt.screen_ram()[2:6] for w in r.split()]
-        names = [n.rstrip("*") for n in names if n != "------"]
+
+        # The header shows before REX Manager has drawn the whole list, so
+        # wait for the target rather than reading the list once
+        def rom_names() -> list:
+            names = [w for r in vt.screen_ram()[2:6] for w in r.split()]
+            return [n.rstrip("*") for n in names if n != "------"]
+
+        vt.wait_for(lambda: target in rom_names(), 10)
+        names = rom_names()
         if target not in names:
             raise VTError(f"{target} is not in REX Manager's ROM group: {names}")
         vt.type_text(RIGHT * names.index(target) + ENTER)
