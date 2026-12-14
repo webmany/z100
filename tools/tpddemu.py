@@ -19,6 +19,11 @@ or on a real serial port, for a real Model 100 or PC-8201A.
 With --port the emulator serves the computer on the other end of a
 null-modem cable at 19200 baud, 8N1, no flow control.
 
+Windows has no pseudo-terminals, so there --port is always given: a COM
+port with the computer on the cable, or for VirtualT one end of a com0com
+null-modem pair (com0com.sourceforge.net), with VirtualT's serial port set
+to the pair's other end ("tpddemu.py --port COM20" and VirtualT on COM21).
+
 It prints the pty's path (and makes --link point at it). In VirtualT, set
 the serial port to "Other Host Port" with that path, then start z100.
 Start the emulator before VirtualT, or press OK in VirtualT's port setup
@@ -55,15 +60,21 @@ type follows the image's extension (TPDD1 without an image).
 from __future__ import annotations
 
 import argparse
-import fcntl
 import os
-import select
 import struct
 import sys
 import threading
-import termios
 import time
-import tty
+
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+else:
+    import fcntl
+    import select
+    import termios
+    import tty
 
 SIZES = [64, 80, 128, 256, 512, 1024, 1280]
 RECORD = 1293
@@ -117,6 +128,122 @@ def host_name(tpdd: bytes) -> str | None:
     return name
 
 
+class WinSerial:
+    """A Windows COM port, raw at 19200 baud 8N1, no flow control, DTR and
+    RTS on. read() returns what has come in, waiting at most 100 ms for the
+    first byte (b"" if nothing came)."""
+
+    def __init__(self, name: str):
+        k32 = self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+        for f in ("GetCommState", "SetCommState", "SetCommTimeouts", "PurgeComm", "ReadFile",
+                  "WriteFile", "CloseHandle", "GetCommModemStatus"):
+            getattr(k32, f).argtypes = None  # ctypes' default conversions
+        # COM10 and up need the \\.\ form; it works for all of them
+        h = k32.CreateFileW("\\\\.\\" + name, 0xC0000000, 0, None, 3, 0, None)
+        if h in (None, wintypes.HANDLE(-1).value):
+            err = ctypes.get_last_error()
+            raise OSError(err, f"can't open {name}: {ctypes.FormatError(err).strip()}")
+        self.h = wintypes.HANDLE(h)
+
+        class DCB(ctypes.Structure):
+            _fields_ = [("DCBlength", wintypes.DWORD), ("BaudRate", wintypes.DWORD),
+                        ("flags", wintypes.DWORD), ("wReserved", wintypes.WORD),
+                        ("XonLim", wintypes.WORD), ("XoffLim", wintypes.WORD),
+                        ("ByteSize", ctypes.c_ubyte), ("Parity", ctypes.c_ubyte),
+                        ("StopBits", ctypes.c_ubyte), ("XonChar", ctypes.c_char),
+                        ("XoffChar", ctypes.c_char), ("ErrorChar", ctypes.c_char),
+                        ("EofChar", ctypes.c_char), ("EvtChar", ctypes.c_char),
+                        ("wReserved1", wintypes.WORD)]
+
+        dcb = DCB(DCBlength=ctypes.sizeof(DCB))
+        k32.GetCommState(self.h, ctypes.byref(dcb))
+        dcb.BaudRate, dcb.ByteSize, dcb.Parity, dcb.StopBits = 19200, 8, 0, 0
+        dcb.flags = 0x1 | 0x10 | 0x1000  # fBinary, DTR on, RTS on; no flow control
+        if not k32.SetCommState(self.h, ctypes.byref(dcb)):
+            err = ctypes.get_last_error()
+            self.close()
+            raise OSError(err, f"can't set up {name}: {ctypes.FormatError(err).strip()}")
+        # ReadIntervalTimeout and ReadTotalTimeoutMultiplier MAXDWORD with a
+        # constant: return at once with what's there, else wait for a byte
+        timeouts = (wintypes.DWORD * 5)(0xFFFFFFFF, 0xFFFFFFFF, 100, 0, 0)
+        k32.SetCommTimeouts(self.h, ctypes.byref(timeouts))
+        k32.PurgeComm(self.h, 0xF)
+        self.last_lines = self._lines()
+
+    def read(self, n: int) -> bytes:
+        buf = ctypes.create_string_buffer(n)
+        got = wintypes.DWORD()
+        if not self.k32.ReadFile(self.h, buf, n, ctypes.byref(got), None):
+            raise OSError(ctypes.get_last_error(), "ReadFile")
+        # Windows runs one call at a time on a port opened like this, so a
+        # front end's lines() from another thread would wait behind these
+        # reads for ever: read the lines here, between reads, instead
+        self.last_lines = self._lines()
+        return buf.raw[:got.value]
+
+    def write(self, b: bytes) -> None:
+        done = wintypes.DWORD()
+        if not self.k32.WriteFile(self.h, b, len(b), ctypes.byref(done), None):
+            raise OSError(ctypes.get_last_error(), "WriteFile")
+
+    def lines(self) -> dict[str, bool] | None:
+        """The lines as last read (by the thread that reads the port)."""
+        return self.last_lines
+
+    def _lines(self) -> dict[str, bool] | None:
+        v = wintypes.DWORD()
+        if not self.k32.GetCommModemStatus(self.h, ctypes.byref(v)):
+            return None
+        return {"CTS": bool(v.value & 0x10), "DSR": bool(v.value & 0x20), "CD": bool(v.value & 0x80)}
+
+    def close(self) -> None:
+        if self.h:
+            self.k32.CloseHandle(self.h)
+            self.h = None
+
+
+def com0com_pairs() -> dict[str, str]:
+    """Windows: each com0com port's partner, {"COM20": "COM21", "COM21": "COM20"}."""
+    if not WINDOWS:
+        return {}
+    import winreg
+    dev = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as k:
+            for i in range(winreg.QueryInfoKey(k)[1]):
+                name, port, _ = winreg.EnumValue(k, i)
+                dev[name] = port
+    except OSError:
+        return {}
+    pairs = {}
+    # pair n is \Device\com0com1n (CNCAn) and \Device\com0com2n (CNCBn)
+    for name, port in dev.items():
+        if name.startswith("\\Device\\com0com1"):
+            other = dev.get("\\Device\\com0com2" + name[len("\\Device\\com0com1"):])
+            if other:
+                pairs[port], pairs[other] = other, port
+    return pairs
+
+
+def serial_ports() -> list[str]:
+    """Windows: the COM ports, real ones first, then com0com's."""
+    if not WINDOWS:
+        return []
+    import winreg
+    ports = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as k:
+            for i in range(winreg.QueryInfoKey(k)[1]):
+                ports.append(winreg.EnumValue(k, i)[1])
+    except OSError:
+        pass
+    pairs = com0com_pairs()
+    return sorted(ports, key=lambda p: (p in pairs, len(p), p))
+
+
 # operation-mode error codes (TPDD1 Software Manual)
 ERR_NOT_FOUND, ERR_EXISTS, ERR_NO_NAME, ERR_PARAM = 0x10, 0x11, 0x30, 0x36
 ERR_OPEN_MODE, ERR_EOF, ERR_PROTECTED, ERR_FULL = 0x37, 0x3F, 0x50, 0x61
@@ -162,7 +289,18 @@ class TPDD:
         self._want: str | None = None  # the name the last reference asked for
         self._fh = None
         self._mode = 0                 # what self._fh was opened for: 1/2 write, 3 read
-        if port:
+        self.serial: WinSerial | None = None
+        if WINDOWS:
+            if not port:
+                raise OSError("Windows has no pseudo-terminals: give a COM port "
+                              "(for VirtualT, one end of a com0com pair)")
+            self.serial = WinSerial(port)
+            self.master = self.slave = None
+            self.path = port
+            # com0com passes bytes on as fast as they're written, like a
+            # pty, so it keeps the pty's gap; a real port's UART paces itself
+            self.gap = self.gap if port in com0com_pairs() else 0
+        elif port:
             # a real serial port: the UART sends at 19200 baud by itself
             self.gap = 0
             self.master = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -195,6 +333,9 @@ class TPDD:
         self._thread.join(5)
         if self._fh:
             self._fh.close()
+        if self.serial:
+            self.serial.close()
+            return
         os.close(self.master)
         if self.slave is not None:
             os.close(self.slave)
@@ -202,6 +343,8 @@ class TPDD:
     def lines(self) -> dict[str, bool] | None:
         """The modem-control lines driven by the far computer (through a
         null-modem cable, its DTR/RTS), or None on a pty."""
+        if self.serial:
+            return self.serial.lines()
         if self.slave is not None:
             return None
         try:
@@ -213,25 +356,40 @@ class TPDD:
     def _note(self, text: str) -> None:
         self.log.append(f"{time.monotonic() - self._t0:8.3f} {text}")
 
+    def _write(self, b: bytes) -> None:
+        if self.serial:
+            self.serial.write(b)
+        else:
+            os.write(self.master, b)
+
+    def _read(self) -> bytes | None:
+        """What has come in, waiting up to 0.1 s; None if nothing came, b""
+        if the other end hung up."""
+        if self.serial:
+            return self.serial.read(4096) or None
+        if not select.select([self.master], [], [], 0.1)[0]:
+            return None
+        return os.read(self.master, 4096)
+
     def _send(self, b: bytes) -> None:
         self.sent += len(b)
         if not self.gap:
-            os.write(self.master, b)
+            self._write(b)
             return
         for i in range(len(b)):
             if self._stop:  # stop() closes the port once this thread ends
                 return
-            os.write(self.master, b[i:i + 1])
+            self._write(b[i:i + 1])
             time.sleep(self.gap)
 
     def _run(self) -> None:
         while not self._stop:
-            if not select.select([self.master], [], [], 0.1)[0]:
-                continue
             try:
-                got = os.read(self.master, 4096)
+                got = self._read()
             except OSError:
                 return
+            if got is None:
+                continue
             if not got:
                 # readable but empty: the other end hung up (a real port
                 # whose computer was switched off); don't spin on it
@@ -529,9 +687,11 @@ def main() -> int:
     ap.add_argument("--image", help="story disk image from z100disk.py (.pdd1 or .pdd2)")
     ap.add_argument("--files", help="folder of files to serve (e.g. ZORK1.Z3)")
     ap.add_argument("--link", help="make this path a symlink to the pty, for VirtualT's setting")
-    ap.add_argument("--port", help="serve a real serial port (e.g. /dev/cu.usbserial-XXXX on macOS, /dev/ttyUSB0 on Linux) instead of a pty")
+    ap.add_argument("--port", help="serve a real serial port (e.g. /dev/cu.usbserial-XXXX on macOS, "
+                    "/dev/ttyUSB0 on Linux, COM3 on Windows) instead of a pty; on Windows also one "
+                    "end of a com0com pair, for VirtualT")
     ap.add_argument("--gap", type=float, metavar="MS",
-                    help="pause after each byte sent (default 1 ms on a pty, none on --port)")
+                    help="pause after each byte sent (default 1 ms on a pty or com0com, none on a real port)")
     ap.add_argument("--write", action="store_true",
                     help="let the computer save, delete and rename files in --files")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each command")
@@ -542,14 +702,27 @@ def main() -> int:
     drive = 2 if args.image and args.image.lower().endswith(".pdd2") else 1
     if args.port and args.link:
         ap.error("give --link or --port, not both")
-    drive_ = TPDD(image, drive, args.files, args.port, args.gap, args.write).start()
+    if WINDOWS and not args.port:
+        pairs = com0com_pairs()
+        ap.error("on Windows give --port: a COM port, or for VirtualT one end of a com0com pair"
+                 + (" (" + ", ".join(f"{a} with VirtualT on {b}" for a, b in sorted(pairs.items())) + ")"
+                    if pairs else ""))
+    try:
+        drive_ = TPDD(image, drive, args.files, args.port, args.gap, args.write).start()
+    except OSError as e:
+        print(f"tpddemu: {e.strerror or e}", file=sys.stderr)
+        return 1
     print(f"TPDD{drive} emulator on {drive_.path}")
     if args.link:
         if os.path.islink(args.link):
             os.unlink(args.link)
         os.symlink(drive_.path, args.link)
         print(f"{args.link} -> {drive_.path}")
-    if args.port:
+    other = com0com_pairs().get(args.port or "")
+    if other:
+        print(f"In VirtualT: serial port {other} (the other end of the com0com pair). "
+              "Ctrl-C stops.", flush=True)
+    elif args.port:
         print("Serving the computer on the cable at 19200 baud. Ctrl-C stops.", flush=True)
     else:
         print("In VirtualT: serial port \"Other Host Port\" = that path. Ctrl-C stops.", flush=True)

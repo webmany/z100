@@ -23,9 +23,11 @@ lists the files the computer will see, shows the file being read (with a
 progress bar) or saved, keeps a list of finished transfers, saves,
 deletes and renames, and on a serial port shows the cable's lines from the far computer and
 how many bytes have come in, which tells a cable problem from a protocol
-one. macOS and Linux (the emulator uses termios). Needs Python 3.7+ with
-Tk (python.org installers include it; Homebrew: brew install python-tk;
-Linux: python3-tk).
+one. macOS, Linux and Windows. Windows has no pseudo-terminals: for
+VirtualT, install com0com (a pair of linked virtual COM ports), pick one
+end here and set VirtualT's serial port to the other, which the window
+names. Needs Python 3.7+ with Tk (python.org installers include it;
+Homebrew: brew install python-tk; Linux: python3-tk).
 """
 
 from __future__ import annotations
@@ -48,7 +50,10 @@ POLL_MS = 200
 
 
 def serial_ports() -> list[str]:
-    """USB-serial adapters first; Bluetooth and the like last."""
+    """USB-serial adapters first; Bluetooth and the like last. On Windows
+    the COM ports, com0com's last."""
+    if tpddemu.WINDOWS:
+        return tpddemu.serial_ports()
     found = (glob.glob("/dev/cu.*") if sys.platform == "darwin"
              else glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyS[0-9]*"))
 
@@ -77,6 +82,7 @@ class App:
         root.title("TPDD emulator")
         self.drive: tpddemu.TPDD | None = None
         self.link: str | None = None
+        self.pairs: dict[str, str] = {}  # Windows: com0com port -> its partner
         self.seen_log = 0
         self.shown = 0          # transfers already in the history list
         self.files_seen = 0     # transfers seen by the folder listing
@@ -131,6 +137,9 @@ class App:
         self.link_row.grid(row=r, column=1, columnspan=2, sticky="ew", padx=6, pady=(4, 0))
         ttk.Label(self.link_row, text="Link for VirtualT's \"Other Host Port\"").pack(side="left")
         ttk.Entry(self.link_row, textvariable=self.link_path, width=24).pack(side="left", padx=6)
+        # Windows: which port VirtualT goes on, for a com0com port
+        self.pair_note = ttk.Label(f, foreground="gray")
+        self.pair_note.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(4, 0))
         r += 1
         self.write_box = ttk.Checkbutton(
             f, text="Let the computer save, delete and rename files in the folder",
@@ -196,8 +205,8 @@ class App:
         self.log_frame = ttk.Frame(f)
         self.log_frame.grid(row=r, column=0, columnspan=3, sticky="nsew", pady=(4, 0))
         self.log_frame.columnconfigure(0, weight=1)
-        self.log = tk.Text(self.log_frame, height=8, font=("Menlo", 10) if sys.platform == "darwin"
-                           else ("Monospace", 9), state="disabled", wrap="none")
+        font = {"darwin": ("Menlo", 10), "win32": ("Consolas", 9)}.get(sys.platform, ("Monospace", 9))
+        self.log = tk.Text(self.log_frame, height=8, font=font, state="disabled", wrap="none")
         self.log.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(self.log_frame, command=self.log.yview)
         sb.grid(row=0, column=1, sticky="ns")
@@ -257,10 +266,11 @@ class App:
             self.image.set(path)
 
     def refresh_ports(self):
-        ports = serial_ports() + [PTY]
+        self.pairs = tpddemu.com0com_pairs()
+        ports = serial_ports() + ([] if tpddemu.WINDOWS else [PTY])
         self.port_box["values"] = ports
         if self.port.get() not in ports:
-            self.port.set(ports[0])
+            self.port.set(ports[0] if ports else "")
         self.update_state()
 
     def toggle_log(self):
@@ -275,6 +285,15 @@ class App:
             self.link_row.grid()
         else:
             self.link_row.grid_remove()
+        other = self.pairs.get(self.port.get())
+        if other:
+            self.pair_note.configure(text=f"com0com: set VirtualT's serial port to {other}, "
+                                          "the other end of the pair.")
+        elif tpddemu.WINDOWS:
+            self.pair_note.configure(text="For VirtualT, install com0com and pick one end of "
+                                          "its pair." if not self.pairs else "")
+        else:
+            self.pair_note.configure(text="")
         self.start_btn.configure(state="disabled" if running else "normal")
         self.stop_btn.configure(state="normal" if running else "disabled")
         self.port_box.configure(state="disabled" if running else "normal")
@@ -297,6 +316,11 @@ class App:
             messagebox.showerror("Gap", "The gap is a number of milliseconds, such as 1.")
             return
         port = self.port.get()
+        if not port:
+            messagebox.showerror("No port", "Choose a serial port." + (
+                " For VirtualT on Windows, install com0com (virtual null-modem COM port pairs)."
+                if tpddemu.WINDOWS else ""))
+            return
         try:
             image = open(image_path, "rb").read() if image_path else None
             kind = 2 if image_path and image_path.lower().endswith(".pdd2") else 1
@@ -317,8 +341,10 @@ class App:
                 messagebox.showwarning("Link", f"Couldn't make {self.link}: {e}")
                 self.link = None
         where = (f"{self.link} → {self.drive.path}" if self.link else self.drive.path)
+        if port in self.pairs:
+            where += f" (VirtualT on {self.pairs[port]})"
         self.status.configure(text=f"Serving as a TPDD{kind} on {where}"
-                              + (" at 19200 baud" if port != PTY else "")
+                              + (" at 19200 baud" if port != PTY and port not in self.pairs else "")
                               + (", read and write." if self.drive.writable else ", read only."))
         self.seen_log = self.shown = self.files_seen = 0
         self.hist.delete(*self.hist.get_children())

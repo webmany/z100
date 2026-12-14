@@ -15,7 +15,7 @@ need Tk. Run them from the top of the repository, as below. On Windows, use
 | [`z100co.py`](#z100copy-build-z100co) | Builds `Z100.CO` and `Z100.BA`, the TPDD version |
 | [`asm85.py`](#asm85py-the-8085-assembler) | 8080/8085 assembler that builds `src/z100.asm` |
 | [`menuconfig.py`](#menuconfigpy-build-options) | Text menu for the build options (`make menuconfig`) |
-| [`tpddemu.py`](#tpddemupy-the-tpdd-emulator) | TPDD1/TPDD2 emulator, on a serial port or a pseudo-terminal for VirtualT |
+| [`tpddemu.py`](#tpddemupy-the-tpdd-emulator) | TPDD1/TPDD2 emulator, on a serial port, or for VirtualT a pseudo-terminal (Windows: com0com) |
 | [`tpddemu_gui.py`](#tpddemu_guipy-the-emulator-window) | Window for the emulator: choose a folder and port, allow saving, watch transfers |
 | [`rexflash.py`](#rexflashpy-rex-flash-images) | Lists, installs and removes images in a REX flash image file |
 | [`zstory.py`](#zstorypy-test-stories) | Python library for writing small version 3 test stories |
@@ -125,6 +125,7 @@ python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1
 python3 tools/tpddemu.py --files ~/saves --port /dev/cu.usbserial-XXXX --gap 1 --write # and let it save
 python3 tools/tpddemu.py --files ~/stories --link /tmp/z100tpdd                       # VirtualT
 python3 tools/tpddemu.py --image ZORK1.pdd1 --link /tmp/z100tpdd                      # a story disk
+py tools\tpddemu.py --files C:\stories --port COM20                                   # Windows: VirtualT on COM21
 ```
 
 This acts as a Tandy Portable Disk Drive, serving the files in a folder
@@ -143,9 +144,14 @@ what TS-DOS's Save, Kill and Name do. Files are saved under the name the
 computer gives, in capitals (`NOTES.DO`). Names that aren't 6.2, or that
 try to leave the folder, are refused. A story disk image (`--image`) is
 always read only. `--gap MS` pauses after each byte sent. 1 ms is the default
-on a pseudo-terminal, and you need it on a real port for REX Manager and
-TS-DOS loads. `-v` prints each drive command. It runs on macOS and Linux
-(it uses termios).
+on a pseudo-terminal or com0com, and you need it on a real port for REX
+Manager and TS-DOS loads. `-v` prints each drive command.
+
+It runs on macOS, Linux and Windows. Windows has no pseudo-terminals, so
+there `--port` is always given: a COM port (`COM3`) for a real machine, or
+for VirtualT one end of a [com0com](https://com0com.sourceforge.net/) pair
+of linked virtual ports, with the other end as VirtualT's "Other Host
+Port" (`--port COM20`, VirtualT on `COM21`).
 
 ### tpddemu_gui.py: the emulator window
 
@@ -163,7 +169,10 @@ python3 tools/tpddemu_gui.py
 Model 100 or PC-8201A on a null-modem cable (19200 baud, 8N1). The last
 choice, "VirtualT (pseudo-terminal)", serves VirtualT instead. The window
 makes the link named under it (`/tmp/z100tpdd` by default). Enter that path
-in VirtualT's serial port setup as "Other Host Port". **Gap** is the
+in VirtualT's serial port setup as "Other Host Port". On Windows there is
+no pseudo-terminal choice: the list has the COM ports, com0com's last;
+pick one end of a com0com pair and the window names the other end to give
+VirtualT as its "Other Host Port". **Gap** is the
 pause after each byte sent, in milliseconds. 1 ms has worked for REX
 Manager and TS-DOS loads on a real Model 100. **Let the computer save,
 delete and rename files in the folder** is the window's `--write`: when it
@@ -196,7 +205,7 @@ While it runs, the window shows:
 The window remembers its settings in `~/.tpddemu_gui.json`. It needs
 Python 3.7+ with Tk (python.org installers include it; Homebrew:
 `brew install python-tk`; Linux: `python3-tk`). Like `tpddemu.py`, it runs
-on macOS and Linux, not Windows.
+on macOS, Linux and Windows (`py tools\tpddemu_gui.py`).
 
 ## Testing
 

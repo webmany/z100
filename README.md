@@ -372,12 +372,23 @@ In VirtualT's serial port setup, pick "Other Host Port" and enter
 `/tmp/z100tpdd`. Start the emulator first, or press OK in that setup again
 after starting it: VirtualT opens the port when it starts and on OK.
 
+On Windows, which has no pseudo-terminals, install
+[com0com](https://com0com.sourceforge.net/), which makes a pair of linked
+virtual COM ports (COM20 and COM21, say). Serve one end and give VirtualT
+the other as its "Other Host Port":
+
+```bat
+py tools\tpddemu.py --image build\disks\ZORK1.pdd1 --port COM20
+```
+
+and in VirtualT, "Other Host Port" `COM21`.
+
 **From a PC to a real machine.** `--port` serves a real serial port
 instead (19200 baud, 8N1, no flow control) through a USB-serial adapter
 and a null-modem cable, for TS-DOS, REX Manager or `Z100.CO`:
 
 ```bash
-python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v   # Linux: /dev/ttyUSB0
+python3 tools/tpddemu.py --files ~/stories --port /dev/cu.usbserial-XXXX --gap 1 -v   # Linux: /dev/ttyUSB0; Windows: COM3
 ```
 
 `--gap 1` waits 1 ms after each byte sent; without it a REX Manager load
@@ -528,7 +539,7 @@ commands with a lot of output. Games that use the Z-machine's
 | `tools/rexflash.py` | List / install / remove images in a REX flash image file |
 | `tools/z100co.py` | Builds `Z100.CO`, the TPDD version (Model 100 / 102 or PC-8201A) |
 | `tools/z100disk.py` | Story → TPDD1 / TPDD2 story disk image |
-| `tools/tpddemu.py` | TPDD1 / TPDD2 emulator on a pseudo-terminal, for VirtualT |
+| `tools/tpddemu.py` | TPDD1 / TPDD2 emulator on a serial port, or for VirtualT on a pseudo-terminal (Windows: com0com) |
 | `tools/zstory.py` | Builds small v3 test stories from Python |
 | `tests/` | Test stories and VirtualT test definitions |
 | `harness/` | VirtualT socket driver and test runner |
