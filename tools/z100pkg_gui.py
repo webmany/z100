@@ -50,36 +50,44 @@ RAM_OVERHEAD = 3500
 # story pages it will cache
 CO_SIZE = 11400
 MIN_CACHE = 4 * 256
-TPDD1_MAX = (z100disk.RECORDS[1] * z100disk.PER_SECTOR - 1) * z100disk.SLOT
+
+
+def sentence(message: str) -> str:
+    """A tool's error message ("story file too short") as a sentence."""
+    return message[0].upper() + message[1:] + "."
 
 
 def story_info(data: bytes) -> dict:
-    """Header facts for display; 'error' is set if z100 can't run it."""
+    """Header facts for display, measured the way z100pkg and z100disk will
+    package the story. 'error' is set if z100 can't run it at all,
+    'rex_error' / 'tpdd_error' / 'tpdd1_error' if it can't go that way."""
     info = {"size": len(data)}
+    problem = z100pkg.story_problem(data)
     if len(data) < 64:
-        info["error"] = "This is too short to be a story file."
+        info["error"] = sentence(problem)
         return info
     info["version"] = data[0]
     info["release"] = data[2] << 8 | data[3]
     serial = data[0x12:0x18]
     info["serial"] = serial.decode("ascii") if all(48 <= b < 58 for b in serial) else "?"
     info["dynamic"] = data[0x0E] << 8 | data[0x0F]
-    if data[0] != 3:
-        info["error"] = f"This is a version {data[0]} story; z100 runs version 3 only."
-    elif info["dynamic"] > z100pkg.MAX_DYN:
-        info["error"] = (f"Its dynamic memory is {info['dynamic']} bytes; "
-                         f"z100 allows at most {z100pkg.MAX_DYN}.")
-    else:
-        length = min(len(data), 128 * 1024)
-        info["length"] = length
+    if problem:
+        info["error"] = sentence(problem)
+        return info
+    try:
+        length = z100pkg.rex_length(data)
         info["blocks"] = z100pkg.block_count(length)
-        last = (z100pkg.DATA_END - z100pkg.BLOCK0_START - z100pkg.OVERLAP
-                + (z100pkg.DATA_END - z100pkg.BLOCKN_START - z100pkg.OVERLAP) * (z100pkg.MAX_BLOCKS - 1))
-        if length > last:
-            info["rex_error"] = "It's too big for 5 REX blocks."
-        if length > TPDD1_MAX:
-            info["tpdd1_error"] = (f"It's too big for a TPDD1 story disk (at most {TPDD1_MAX:,} "
+        if length > z100pkg.REX_MAX:
+            info["rex_error"] = f"It's too big for {z100pkg.MAX_BLOCKS} REX blocks."
+    except z100pkg.PkgError as e:
+        info["rex_error"] = sentence(str(e))
+    try:
+        info["tpdd_length"] = length = len(z100disk.check_story(data))
+        if length > z100disk.capacity(1):
+            info["tpdd1_error"] = (f"It's too big for a TPDD1 story disk (at most {z100disk.capacity(1):,} "
                                    "bytes): use a TPDD2 disk or a .Z3 file.")
+    except z100disk.DiskError as e:
+        info["tpdd_error"] = sentence(str(e))
     return info
 
 
@@ -335,7 +343,7 @@ class App:
         if self.target.get() == "tpdd":
             ram = (CO_SIZE + i["dynamic"] + RAM_OVERHEAD + MIN_CACHE + 1023) // 1024
             if self.drive.get() == "split":
-                n = (i["length"] + z100disk.PIECE - 1) // z100disk.PIECE
+                n = (i["tpdd_length"] + z100disk.PIECE - 1) // z100disk.PIECE
                 where = f"{n} 512-byte files (for drives that can't seek)"
             else:
                 where = "a " + DRIVES[self.drive.get()]
@@ -356,7 +364,7 @@ class App:
         if "error" in i:
             return i["error"]
         if self.target.get() == "tpdd":
-            return i.get("tpdd1_error") if self.drive.get() == "1" else None
+            return i.get("tpdd_error") or (i.get("tpdd1_error") if self.drive.get() == "1" else None)
         return i.get("rex_error")
 
     def update_state(self):

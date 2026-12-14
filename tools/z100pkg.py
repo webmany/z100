@@ -36,12 +36,46 @@ DATA_END = 32640          # story data stops here in every block
 BLOCK0_START = 12032      # story data starts here in block 0
 BLOCKN_START = 256        # ... and here in blocks 1-4
 OVERLAP = 128
-MAX_DYN = 20480
 MAX_BLOCKS = 5
+# What z100 can run, for every way of packaging a story (z100disk.py and
+# z100pkg_gui.py check stories with story_problem() too)
+MAX_DYN = 20480           # dynamic memory
+MAX_STORY = 128 * 1024    # version 3's limit
+# the most story bytes MAX_BLOCKS blocks hold (more than MAX_STORY)
+REX_MAX = (DATA_END - BLOCK0_START - OVERLAP) + (DATA_END - BLOCKN_START - OVERLAP) * (MAX_BLOCKS - 1)
 
 
 class PkgError(Exception):
     pass
+
+
+def header_length(story: bytes) -> int:
+    """The story's length from its header; 0 if the header doesn't say (old files)."""
+    return (story[0x1A] << 8 | story[0x1B]) * 2
+
+
+def story_problem(story: bytes) -> str | None:
+    """Why z100 can't run this story file, or None."""
+    if len(story) < 64:
+        return "story file too short"
+    if story[0] != 3:
+        return f"story is version {story[0]}; z100 runs version 3 only"
+    if header_length(story) > len(story):
+        return "story file is shorter than its header says"
+    dynsize = story[0x0E] << 8 | story[0x0F]
+    if dynsize > MAX_DYN:
+        return f"dynamic memory is {dynsize} bytes; z100 allows at most {MAX_DYN}"
+    return None
+
+
+def rex_length(story: bytes) -> int:
+    """How many bytes of the file go into the REX blocks: the whole file, as
+    z100pkg.c did, unless it's longer than 128K (padding past the real image)."""
+    if len(story) <= MAX_STORY:
+        return len(story)
+    if header_length(story):
+        return MAX_STORY
+    raise PkgError("story file too long")
 
 
 def block_count(gamelength: int) -> int:
@@ -54,20 +88,10 @@ def block_count(gamelength: int) -> int:
 
 
 def package(story: bytes, interp: bytes, name: str) -> list[bytes]:
-    if len(story) < 64:
-        raise PkgError("story file too short")
-    if story[0] != 3:
-        raise PkgError(f"story is version {story[0]}; z100 runs version 3 only")
-    gamelength = len(story)
-    if gamelength > 128 * 1024:
-        # The file may carry padding past the real image; trust the header length.
-        if (story[0x1A] << 8 | story[0x1B]) * 2:
-            gamelength = 128 * 1024
-        else:
-            raise PkgError("story file too long")
-    dynsize = story[0x0E] << 8 | story[0x0F]
-    if dynsize > MAX_DYN:
-        raise PkgError(f"dynamic memory is {dynsize} bytes; z100 allows at most {MAX_DYN}")
+    problem = story_problem(story)
+    if problem:
+        raise PkgError(problem)
+    gamelength = rex_length(story)
     if len(interp) < BLOCK0_START:
         raise PkgError("interpreter image is shorter than 12032 bytes")
 

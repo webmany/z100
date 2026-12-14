@@ -46,11 +46,13 @@ import argparse
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # also under python -I
+from z100pkg import MAX_STORY, header_length, story_problem  # noqa: E402
+
 SLOT = 256
 PER_SECTOR = 5
 DATA = 1280
 RECORDS = {1: 80, 2: 160}
-MAX_DYN = 20480
 MAGIC = b"Z100TPDD"
 LSC_256 = 3
 
@@ -59,19 +61,19 @@ class DiskError(Exception):
     pass
 
 
+def capacity(drive: int) -> int:
+    """The most story bytes a TPDD1 or TPDD2 story disk holds (slot 0 is the header)."""
+    return (RECORDS[drive] * PER_SECTOR - 1) * SLOT
+
+
 def check_story(story: bytes) -> bytes:
-    if len(story) < 64:
-        raise DiskError("story file too short")
-    if story[0] != 3:
-        raise DiskError(f"story is version {story[0]}; z100 runs version 3 only")
-    length = (story[0x1A] << 8 | story[0x1B]) * 2 or len(story)
-    if length > 128 * 1024:
+    """The story, without any padding past the length in its header."""
+    problem = story_problem(story)
+    if problem:
+        raise DiskError(problem)
+    length = header_length(story) or len(story)
+    if length > MAX_STORY:
         raise DiskError("story file too long")
-    if length > len(story):
-        raise DiskError("story file is shorter than its header says")
-    dynsize = story[0x0E] << 8 | story[0x0F]
-    if dynsize > MAX_DYN:
-        raise DiskError(f"dynamic memory is {dynsize} bytes; z100 allows at most {MAX_DYN}")
     return story[:length]
 
 
@@ -86,13 +88,12 @@ def slots(story: bytes, name: str) -> list[bytes]:
 
 
 def image(story: bytes, name: str, drive: int) -> bytes:
-    data = slots(check_story(story), name)
-    records = RECORDS[drive]
-    if len(data) > records * PER_SECTOR:
-        cap = (records * PER_SECTOR - 1) * SLOT
-        raise DiskError(f"story is {len(story)} bytes; a TPDD{drive} story disk holds at most {cap}")
+    story = check_story(story)
+    if len(story) > capacity(drive):
+        raise DiskError(f"story is {len(story)} bytes; a TPDD{drive} story disk holds at most {capacity(drive)}")
+    data = slots(story, name)
     out = bytearray()
-    for r in range(records):
+    for r in range(RECORDS[drive]):
         sector = b"".join(data[r * PER_SECTOR:(r + 1) * PER_SECTOR]).ljust(DATA, b"\0")
         if drive == 1:
             out += bytes([LSC_256]) + bytes(12) + sector

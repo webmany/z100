@@ -128,41 +128,22 @@ test: REX = 48
 test: package
 	$(RUNTEST) $(TESTS)
 
-# Zork I isn't redistributable: point ZORK1 at your own copy (release 88).
-test-zork1: REX = 48
-test-zork1: $(INTERP)
-	@test -n "$(ZORK1)" || (echo "usage: make ZORK1=/path/to/zork1.dat test-zork1" && false)
-	@rm -f build/rex/ZORK1*.bx
-	$(PKG) $(ZORK1) --interp $(INTERP) --name ZORK1 -o build/rex
-	$(RUNTEST) tests/zork1.json
-
-test-hitch: REX = 48
-test-hitch: $(INTERP)
-	@test -n "$(HITCH)" || (echo "usage: make HITCH=/path/to/HITCHHIK.DAT test-hitch" && false)
-	@rm -f build/rex/HITCH*.bx
-	$(PKG) $(HITCH) --interp $(INTERP) --name HITCH -o build/rex
-	$(RUNTEST) tests/hitchhiker.json
-
-test-zork2: REX = 48
-test-zork2: $(INTERP)
-	@test -n "$(ZORK2)" || (echo "usage: make ZORK2=/path/to/ZORK2.DAT test-zork2" && false)
-	@rm -f build/rex/ZORK2*.bx
-	$(PKG) $(ZORK2) --interp $(INTERP) --name ZORK2 -o build/rex
-	$(RUNTEST) tests/zork2.json
-
-test-zork3: REX = 48
-test-zork3: $(INTERP)
-	@test -n "$(ZORK3)" || (echo "usage: make ZORK3=/path/to/ZORK3.DAT test-zork3" && false)
-	@rm -f build/rex/ZORK3*.bx
-	$(PKG) $(ZORK3) --interp $(INTERP) --name ZORK3 -o build/rex
-	$(RUNTEST) tests/zork3.json
-
-test-lgop: REX = 48
-test-lgop: $(INTERP)
-	@test -n "$(LGOP)" || (echo "usage: make LGOP=/path/to/LEATHER.DAT test-lgop" && false)
-	@rm -f build/rex/LGOP*.bx
-	$(PKG) $(LGOP) --interp $(INTERP) --name LGOP -o build/rex
-	$(RUNTEST) tests/leather.json
+# The Infocom games aren't redistributable: point the variable at your own
+# copy, e.g. make ZORK1=/path/to/zork1.dat test-zork1 (Zork I release 88).
+# $(call game-test,target,variable (also the REX name),usual file name,test)
+define game-test
+$(1): REX = 48
+$(1): $$(INTERP)
+	@test -n "$$($(2))" || (echo "usage: make $(2)=/path/to/$(3) $(1)" && false)
+	@rm -f build/rex/$(2)*.bx
+	$$(PKG) $$($(2)) --interp $$(INTERP) --name $(2) -o build/rex
+	$$(RUNTEST) tests/$(4).json
+endef
+$(eval $(call game-test,test-zork1,ZORK1,zork1.dat,zork1))
+$(eval $(call game-test,test-hitch,HITCH,HITCHHIK.DAT,hitchhiker))
+$(eval $(call game-test,test-zork2,ZORK2,ZORK2.DAT,zork2))
+$(eval $(call game-test,test-zork3,ZORK3,ZORK3.DAT,zork3))
+$(eval $(call game-test,test-lgop,LGOP,LEATHER.DAT,leather))
 
 # TPDD version: Z100.CO, assembled to end just below MAXRAM
 co: $(CO)
