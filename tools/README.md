@@ -30,7 +30,10 @@ python3 tools/z100pkg_gui.py
 
 Choose an Infocom `.DAT` (or `.z3`) story, then whether it goes on REX or a
 TPDD drive, the machine, the REX version (v4.8 and older, v4.9+, or REX#)
-or the TPDD story format, and whether to have the status line. The window
+or the TPDD story format, whether to have the status line, and the other
+build options (fast screen, direct LCD drawing, command keys, transcript,
+debug checks). It starts from the options in `.config` (`make menuconfig`)
+and builds what `make` would build with them. The window
 checks the story first: its version (z100 runs version 3 only), how many REX
 blocks it needs, and about how much free RAM it wants. Then it writes the
 files. When `src/z100.asm` is in its usual place, the window assembles the
@@ -114,7 +117,9 @@ A text menu for the machine, REX or TPDD build, REX directory, status
 line, features and debug checks. Up/down picks an option, space, Enter or
 left/right changes it, S saves, Q quits and D restores the defaults. The
 choices go into `.config` as make variables. Every `make` command reads
-them, but a variable given on make's command line still wins.
+them, but a variable given on make's command line still wins. The packager
+window starts from them too. Where Python has no curses (Windows), the
+menu can't run and `menuconfig.py` prints the current choices instead.
 
 ## Serving games over a cable
 

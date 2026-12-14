@@ -62,8 +62,12 @@ files open with Python.)
    version](#tpdd-version-no-rex); the rest of this list is about REX).
 3. **Interpreter**: pick the machine (Model 100 / Tandy 102, Tandy 200 or
    NEC PC-8201A), your REX version (v4.8 and older, which includes VirtualT,
-   v4.9+, or REX#), and whether you want the status line. The window assembles
-   the matching interpreter from `src/z100.asm` itself. If you copied the
+   v4.9+, or REX#), and whether you want the status line. **Features** turns
+   the optional parts on or off: fast screen, direct LCD drawing (Model 100 /
+   102 only, with the fast screen; greyed out otherwise), command keys, the
+   transcript and the debug checks. The window starts from the choices `make
+   menuconfig` saved in `.config`, if any. It assembles the matching
+   interpreter from `src/z100.asm` itself. If you copied the
    tool somewhere without the source, use **Or use file** to choose an
    interpreter `.bin` built elsewhere.
 4. **Output folder**: where the `.bx` files go (default `build/rex`).

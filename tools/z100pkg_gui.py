@@ -17,10 +17,12 @@ blocks, or onto a TPDD story disk with Z100.CO (the no-REX version).
 Pick the story file, REX or TPDD, the machine, the REX version or TPDD
 drive, and an output folder; the window shows what the story needs (blocks
 or disk, free RAM) and writes NAME0.bx ... for REX, or Z100.CO and
-NAME.pdd1 / NAME.pdd2 / NAME.Z3 for a TPDD (Model 100 / 102 or PC-8201A).
-Next to src/z100.asm it assembles the matching interpreter itself (no make
-needed); elsewhere, choose an assembled interpreter (.bin for REX, .CO for
-TPDD).
+NAME.pdd1 / NAME.pdd2 / NAME.Z3 or 512-byte NAMEnn.DO files for a TPDD
+(Model 100 / 102 or PC-8201A). Next to src/z100.asm it assembles the
+matching interpreter itself (no make needed), with the build options of
+make menuconfig (the fast screen and the other features, the debug checks),
+starting from the choices saved in .config; elsewhere, choose an assembled
+interpreter (.bin for REX, .CO for TPDD).
 
 Needs Python 3.7+ with Tk (python.org installers for Windows and macOS
 include it; on Linux install python3-tk; Homebrew: brew install python-tk).
@@ -36,10 +38,12 @@ from tkinter import filedialog, messagebox, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import menuconfig  # noqa: E402
 import z100disk  # noqa: E402
 import z100pkg  # noqa: E402
 
 SOURCE = os.path.join(os.path.dirname(HERE), "src", "z100.asm")
+CONFIG = os.path.join(os.path.dirname(HERE), ".config")  # make menuconfig's choices
 DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
 # RAM z100 takes besides the game's dynamic memory: its stack, the Z-machine
 # stack, RAM routines, the screen copy, command history and transcript buffer
@@ -103,22 +107,34 @@ DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file",
 
 from rexflash import NAMDIR  # noqa: E402  where each REX version keeps its directory
 REX_LABEL = {"48": "REX v4.8", "49": "REX v4.9+", "sharp": "REX#"}
+# make's MODEL values for the window's machines
+MODEL = {"m100": "100", "t200": "200", "pc8201": "8201"}
+# The feature and debug options, as make menuconfig has them (make variable;
+# the assembler's define is its lower-case name)
+FEATURES = ("FASTSCREEN", "FASTLCD", "CMDKEYS", "TRANSCRIPT", "DEBUG")
+TITLE = {var: title for var, title, *_ in menuconfig.OPTIONS}
 
 
-def assemble_interp(machine: str, rex: str, status: bool) -> bytes:
+def feature_defines(options: dict[str, bool]) -> dict[str, int]:
+    """{"FASTSCREEN": True, ...} as assembler defines {"fastscreen": 1, ...}."""
+    return {var.lower(): int(on) for var, on in options.items()}
+
+
+def assemble_interp(machine: str, rex: str, status: bool, options: dict[str, bool]) -> bytes:
     import asm85
     defines = {"namdir": NAMDIR[rex],
                "pc8201": int(machine == "pc8201"), "t200": int(machine == "t200"),
-               "statusline": int(status)}
+               "statusline": int(status), **feature_defines(options)}
     with open(SOURCE, encoding="latin-1") as f:
         mem, _syms, _lst = asm85.assemble(f.read(), defines)
     return bytes(mem.get(a, 0) for a in range(0x8000))
 
 
-def assemble_co(machine: str, status: bool) -> tuple[int, bytes]:
+def assemble_co(machine: str, status: bool, options: dict[str, bool]) -> tuple[int, bytes]:
     """Z100.CO for the Model 100 / Tandy 102 or PC-8201A: (load address, file bytes)."""
     import z100co
-    defines = {"statusline": int(status), "pc8201": int(machine == "pc8201")}
+    defines = {"statusline": int(status), "pc8201": int(machine == "pc8201"),
+               **feature_defines(options)}
     with open(SOURCE, encoding="latin-1") as f:
         org, code, _lst = z100co.build(f.read(), defines)
     return org, z100co.co_file(org, code)
@@ -131,11 +147,14 @@ class App:
         self.story_path = tk.StringVar()
         self.name = tk.StringVar()
         self.name_edited = False
-        self.machine = tk.StringVar(value="m100")
-        self.rex = tk.StringVar(value="48")
-        self.target = tk.StringVar(value="rex")
+        # start from make menuconfig's saved choices (its defaults if none)
+        cfg = menuconfig.load(CONFIG)
+        self.machine = tk.StringVar(value={v: k for k, v in MODEL.items()}[cfg["MODEL"]])
+        self.rex = tk.StringVar(value=cfg["REX"])
+        self.target = tk.StringVar(value=cfg["TARGET"])
         self.drive = tk.StringVar(value="1")
-        self.status = tk.BooleanVar(value=True)
+        self.status = tk.BooleanVar(value=cfg["STATUS"] == "1")
+        self.features = {var: tk.BooleanVar(value=cfg[var] == "1") for var in FEATURES}
         self.interp_path = tk.StringVar()
         self.outdir = tk.StringVar(value=DEFAULT_OUT if os.path.isdir(os.path.dirname(DEFAULT_OUT)) else "")
         self.story = None
@@ -186,7 +205,8 @@ class App:
         row.grid(row=0, column=1, sticky="w", padx=6)
         for text, val in (("TRS-80 Model 100 / Tandy 102", "m100"), ("Tandy 200", "t200"),
                           ("NEC PC-8201A", "pc8201")):
-            w = ttk.Radiobutton(row, text=text, value=val, variable=self.machine)
+            w = ttk.Radiobutton(row, text=text, value=val, variable=self.machine,
+                                command=self.enable_options)
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
             if val == "t200":  # a T200 RAM bank is too small for Z100.CO
@@ -212,15 +232,25 @@ class App:
             w.pack(side="left", padx=(0, 12))
             self.opt_widgets.append(w)
             self.tpdd_widgets.append(w)
-        ttk.Label(opts, text="Or use file").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opts, text="Features").grid(row=4, column=0, sticky="w")
         row = ttk.Frame(opts)
-        row.grid(row=4, column=1, sticky="ew", padx=6, pady=(6, 0))
+        row.grid(row=4, column=1, sticky="w", padx=6)
+        self.feature_widgets = {}
+        for var in FEATURES:
+            w = ttk.Checkbutton(row, text=TITLE[var], variable=self.features[var],
+                                command=self.enable_options)
+            w.pack(side="left", padx=(0, 12))
+            self.opt_widgets.append(w)
+            self.feature_widgets[var] = w
+        ttk.Label(opts, text="Or use file").grid(row=5, column=0, sticky="w", pady=(6, 0))
+        row = ttk.Frame(opts)
+        row.grid(row=5, column=1, sticky="ew", padx=6, pady=(6, 0))
         row.columnconfigure(0, weight=1)
         ttk.Entry(row, textvariable=self.interp_path, state="readonly").grid(row=0, column=0, sticky="ew")
         ttk.Button(row, text="Choose…", command=self.choose_interp).grid(row=0, column=1, padx=(6, 0))
         ttk.Button(row, text="Clear", command=lambda: self.set_interp("")).grid(row=0, column=2, padx=(6, 0))
         self.interp_note = ttk.Label(opts, foreground="gray")
-        self.interp_note.grid(row=5, column=1, sticky="w", padx=6)
+        self.interp_note.grid(row=6, column=1, sticky="w", padx=6)
         r += 1
 
         ttk.Label(f, text="Output folder").grid(row=r, column=0, sticky="w")
@@ -296,15 +326,39 @@ class App:
                      + (".CO." if self.target.get() == "tpdd" else ".bin."))
         self.update_state()
 
+    def make_cfg(self) -> dict[str, str]:
+        """The window's choices as make menuconfig settings."""
+        cfg = {"TARGET": self.target.get(), "MODEL": MODEL[self.machine.get()],
+               "REX": self.rex.get(), "STATUS": str(int(self.status.get()))}
+        cfg.update({var: str(int(v.get())) for var, v in self.features.items()})
+        return cfg
+
+    def options(self) -> dict[str, bool]:
+        """The feature options to build with, passed on as they are, as make
+        does: the assembler itself leaves out one that doesn't apply (direct
+        LCD drawing off the Model 100, or without the fast screen)."""
+        return {var: v.get() for var, v in self.features.items()}
+
+    def options_text(self) -> str:
+        """The options that differ from make's defaults, for the log."""
+        cfg = self.make_cfg()
+        changed = [f"{TITLE[var].lower()} {'on' if on else 'off'}" for var, on in self.options().items()
+                   if on != (menuconfig.DEFAULTS[var] == "1") and not menuconfig.unused(var, cfg)]
+        return ", " + ", ".join(changed) if changed else ""
+
     def enable_options(self):
         fixed = bool(self.interp_path.get())
         tpdd = self.target.get() == "tpdd"
+        cfg = self.make_cfg()
         for w in self.opt_widgets:
             off = fixed or (tpdd and w in self.rex_widgets) or (not tpdd and w in self.tpdd_widgets)
             # the drive choice still matters with a chosen .CO
             if tpdd and w in self.tpdd_widgets:
                 off = False
             w.configure(state="disabled" if off else "normal")
+        for var, w in self.feature_widgets.items():
+            if not fixed and menuconfig.unused(var, cfg):
+                w.configure(state="disabled")
 
     def target_changed(self):
         tpdd = self.target.get() == "tpdd"
@@ -396,10 +450,10 @@ class App:
                 self.root.config(cursor="watch")
                 self.root.update_idletasks()
                 machine, rex = self.machine.get(), self.rex.get()
-                interp = assemble_interp(machine, rex, self.status.get())
-                what = "{}, {}, {}".format(MACHINES[machine],
-                                               REX_LABEL[rex], "status line" if
-                                               self.status.get() else "no status line")
+                interp = assemble_interp(machine, rex, self.status.get(), self.options())
+                what = "{}, {}, {}{}".format(MACHINES[machine], REX_LABEL[rex],
+                                             "status line" if self.status.get() else "no status line",
+                                             self.options_text())
             blocks = z100pkg.package(self.story, interp, name)
         except Exception as e:  # PkgError, AsmError, OSError
             messagebox.showerror("Packaging failed", str(e))
@@ -445,9 +499,10 @@ class App:
             else:
                 self.root.config(cursor="watch")
                 self.root.update_idletasks()
-                org, co = assemble_co(self.machine.get(), self.status.get())
-                what = "{}, TPDD, {}".format(MACHINES[self.machine.get()],
-                                             "status line" if self.status.get() else "no status line")
+                org, co = assemble_co(self.machine.get(), self.status.get(), self.options())
+                what = "{}, TPDD, {}{}".format(MACHINES[self.machine.get()],
+                                               "status line" if self.status.get() else "no status line",
+                                               self.options_text())
             if drive == "split":
                 pieces = z100disk.split(self.story, name)
             elif drive == "file":

@@ -22,9 +22,13 @@ to save changes), D restores the defaults. --show prints the settings.
 from __future__ import annotations
 
 import argparse
-import curses
 import os
 import sys
+
+try:
+    import curses
+except ImportError:  # Python on Windows: the menu can't run, but the packager
+    curses = None    # window (z100pkg_gui.py) still reads the options from here
 
 # (make variable, title, [(value, label)], default, help)
 OPTIONS = [
@@ -208,13 +212,13 @@ def main() -> int:
     ap.add_argument("--show", action="store_true", help="print the settings and exit")
     args = ap.parse_args()
     cfg = load(args.config)
-    if args.show or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if args.show or curses is None or not (sys.stdin.isatty() and sys.stdout.isatty()):
         print(f"z100 build options ({args.config}{'' if os.path.exists(args.config) else ', not saved yet: defaults'}):")
         print(show(cfg))
         bad = problem(cfg)
         print(bad or f"Build with: {build_hint(cfg)}")
         if not args.show:
-            print("(make menuconfig needs a terminal to change them)")
+            print("(make menuconfig needs a terminal with curses to change them)")
         return 0
     os.environ.setdefault("ESCDELAY", "25")
     result = curses.wrapper(menu, cfg, args.config)
