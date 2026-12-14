@@ -730,11 +730,13 @@ Changes made in 2026, all in this repository:
 z100 and these changes are free software under the GNU General Public License
 v3 or later; see `COPYING`. They come with no warranty. Every file added in
 this project is under the same license. The source files carry the notice at
-the top. The data files that can't hold one (the test specs and expected
-output in `tests/` and `harness/tests/`, and `HELLO.DO`) are covered by this
-paragraph. The one exception is the game text quoted in
-`tests/zork1.expected` and `tests/hitchhiker.expected`: that is Infocom's
-output, used only to check the interpreter, and isn't licensed here.
+the top. The other files (the test specs and expected output in `tests/`
+and `harness/tests/`, `HELLO.DO`, the screenshots in `docs/`,
+`tools/README.md` and `CLAUDE.md`) are covered by this paragraph. The one
+exception is the game text quoted in the Infocom games' expected output,
+`tests/zork1.expected`, `zork2.expected`, `zork3.expected`,
+`hitchhiker.expected` and `leather.expected`: that is Infocom's output,
+used only to check the interpreter, and isn't licensed here.
 
 z100 follows Graham Nelson's *Z-Machine Standards Document* and Marnix
 Klooster's *The Z-machine, And How To Emulate It*, as the original credits.
