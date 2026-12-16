@@ -429,11 +429,19 @@ scrrows equ lcdrows
 scrsize equ (scrrows*40)
 ;command history (see getline): bytes
 ; of zero-terminated commands, oldest
-; first; offsets into it are 1 byte
-histsize equ 200
+; first; offsets into it are 1 byte.
 ;transcript text waiting to be added
-; to the file (see tflush)
+; to the file (see tflush), which also
+; runs when it's full.
+;Z100.CO keeps both small: their RAM
+; goes to its story page cache.
+    if tpdd
+histsize equ 100
+tbufsize equ 64
+    else
+histsize equ 200
 tbufsize equ 250
+    endif
 
 
 ; **** START OF ROM (ALL BLOCKS) **** ;
@@ -1218,6 +1226,7 @@ rpstr:
     call memcopy
     endif
     ;
+    if (1 - tpdd)
     ;set up jump table for ram funcs
     lxi b,rfjmpt ;dst
     lxi h,offsettablestart ;src
@@ -1248,6 +1257,7 @@ jumptablesetuploop:
     lxi d,offsettableend
     call cmp16
     jnz jumptablesetuploop
+    endif
     if tpdd
     ;story page cache below the stack
     call csetup
@@ -11069,6 +11079,58 @@ ramfuncsromcopyend:
 ; Each entry gets 3 bytes; enough to  ;
 ; store  'jmp <address>'.             ;
 
+    if tpdd
+;Z100.CO runs in RAM: each name is
+; its routine (no jump table)
+manrom equ xxxmanrom
+optrom equ xxxoptrom
+mylnkfil equ xxxmylnkfil
+mysrccom equ xxxmysrccom
+mykilcom equ xxxmykilcom
+mymakhol equ xxxmymakhol
+scinit equ xxxscinit
+safelcd equ xxxsafelcd
+safechget equ xxxsafechget
+cgetlp equ xxxcgetlp
+    if tpdd
+clnimg equ xxxclnimg
+    else
+zgtabl equ xxxzgtabl
+zgtlp equ xxxzgtlp
+siram equ xxxsiram
+stplp equ xxxstplp
+cnamlp equ xxxcnamlp
+stpbk0 equ xxxstpbk0
+stperr equ xxxstperr
+stplpe equ xxxstplpe
+clnimg equ xxxclnimg
+getrex equ xxxgetrex
+selrex equ xxxselrex
+selrxr equ xxxselrxr
+rexkey equ xxxrexkey
+bvalid equ xxxbvalid
+drsrch equ xxxdrsrch
+bfnd equ xxxbfnd
+bnf equ xxxbnf
+    endif
+    if useplot
+safeplot equ xxxsafeplot
+    else
+    endif
+    if cmdkeys
+keyget equ xxxkeyget
+    else
+    endif
+    if transcript
+mysrcdo equ xxxmysrcdo
+    else
+    endif
+    if uselcd
+glyph equ xxxglyph
+    else
+    endif
+jtabend equ inpbuf
+    else
 offsettablestart: ;rom start adx of tbl
 rfjmpt equ inpbuf
 manrom equ rfjmpt
@@ -11162,6 +11224,7 @@ jtabend equ jtab4
     endif
 ; end address of jump table in rom:
 offsettableend:
+    endif
 
 ; ************* INPBUF ************** ;
 ; ************ VARIABLES ************ ;

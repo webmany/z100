@@ -300,13 +300,13 @@ Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
 
 ```basic
-CLEAR 0,50816: LOADM "Z100": KILL "Z100.CO": CALL 50816
+CLEAR 0,50880: LOADM "Z100": KILL "Z100.CO": CALL 50880
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,50528: BLOAD "Z100": KILL "Z100.CO": EXEC 50528
+CLEAR 0,50592: BLOAD "Z100": KILL "Z100.CO": EXEC 50592
 ```
 
 `KILL` removes the file's copy so it doesn't take RAM twice: on a 32K
