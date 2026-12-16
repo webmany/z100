@@ -375,7 +375,7 @@ help.
 
 **RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
-other files has room for that and a 10-page cache with Zork I; every other
+other files has room for that and a cache of about 14 pages with Zork I; every other
 page means a disk read (about 0.4 s from the emulator at 19200 baud), so
 more free RAM makes play faster. A 32K PC-8201A has about 600 bytes less
 (its RAM ends at F380h), so a slightly smaller cache. A 16K or 24K
@@ -389,11 +389,11 @@ enter house, take bottle, west; typing included):
 
 | Story on | Start to first prompt | 7 moves |
 |---|---|---|
-| REX | 11 s | 24 s |
-| TPDD1 story disk | 41 s | 165 s |
-| TPDD2 story disk | 40 s | 174 s |
-| `.Z3` file (file mode) | 42 s | 175 s |
-| 512-byte files (split mode) | 57 s | 252 s |
+| REX | 11 s | 23 s |
+| TPDD1 story disk | 40 s | 151 s |
+| TPDD2 story disk | 40 s | 156 s |
+| `.Z3` file (file mode) | 36 s | 140 s |
+| 512-byte files (split mode) | 50 s | 211 s |
 
 The TPDD times come from `tools/tpddemu.py`, which VirtualT receives
 from about 3 times slower than a real drive's 19200 baud, so a real drive

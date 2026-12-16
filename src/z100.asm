@@ -403,10 +403,16 @@ nfkeys equ 8      ;F1-F8
 
 ; *********** CONSTANTS ************* ;
 stksize equ 200
-;NOTE zstksize is bounds-checked using
-; a bit mask in some places - don't
-; change zstksize without fixing that
-zstksize equ (2*1024)
+;Z-machine stack: 1K. Infocom's games
+; used about 250 bytes at most in z100's
+; tests (Zork I-III, Hitchhiker's,
+; Leather Goddesses); v0.1 had 2K. The
+; index check (zstkmask) needs a power
+; of two of at least 512.
+zstksize equ 1024
+;high byte of a valid word index ANDed
+; with this is 0
+zstkmask equ (0ffh - ((zstksize/2 - 1) / 256))
 ramfuncssize equ (ramfuncsromcopyend - ramfuncsromcopystart)
 ;rows that scroll (row 8 holds the
 ; status line) and the size of the
@@ -8818,7 +8824,8 @@ zpop:
 writezstack:
     push h
     ;error-check index
-    mvi a,0fch ;valid index in [0,3ffh]
+    mvi a,zstkmask ;valid word index
+                   ; below zstksize/2
     ana h
     cnz error
     ;do the write
@@ -8837,7 +8844,8 @@ writezstack:
 readzstack:
     push d
     ;error-check index
-    mvi a,0fch ;valid index in [0,3ffh]
+    mvi a,zstkmask ;valid word index
+                   ; below zstksize/2
     ana h
     cnz error
     ;do the read
