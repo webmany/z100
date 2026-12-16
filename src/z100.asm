@@ -7303,6 +7303,36 @@ pachrs:
     ;print (a) chars from linebuf, move
     ; rest of linebuf to start of linebuf
     ; to go out with next line
+    mov c,a
+    ;a screenful waiting for [more]?
+    ; (shown only when the next line
+    ; comes: a blank line is dropped
+    ; instead, and input or the end of
+    ; the output needs no [more])
+    lda linecount
+    cpi (scrrows-1)
+    jnz pnowait
+    mov a,b
+    ana a
+    jz pblank ;blank line: drop it
+    push b
+    if fastscreen
+    call vflush ;show the screenful
+    endif
+    ;print prompt
+    mvi a,(morestrend-morestr)
+    lxi h,morestr
+    call printstring
+    ;wait for key press
+    call safechget
+    ;erase prompt
+    mvi a,(morestrend-morestr)
+    call erascr
+    pop b
+    xra a
+    sta linecount
+pnowait:
+    mov a,c
     lxi h,linebuf
     mov d,h
     mov e,l ; linebuf in de for pnocpy
@@ -7328,30 +7358,11 @@ pachrs:
     call safelcd
     endif
 pnoadv:
-    ;increment linecount and if 6 lines
-    ; have been written, need to prompt
-    ; and wait for key (rows 1-7 scroll;
-    ; row 8 is the status line)
+    ;count the line: after 6 (rows 1-7
+    ; scroll; row 8 is the status line)
+    ; the next line waits for [more]
     lda linecount
     inr a
-    cpi (scrrows-1)
-    jnz pnomor
-    if fastscreen
-    call vflush ;show the screenful
-    endif
-    ;print prompt
-    push h
-    mvi a,(morestrend-morestr)
-    lxi h,morestr
-    call printstring
-    pop h
-    ;wait for key press
-    call safechget
-    ;erase prompt
-    mvi a,(morestrend-morestr)
-    call erascr
-    xra a
-pnomor:
     sta linecount
     ;need to copy remaining unprinted
     ; to start of linebuf
@@ -7399,6 +7410,7 @@ pnocpy:
     shld lbnextptr
     mov a,c
     sta lbcount
+pblank: ;(linebuf is already empty)
     pop h
     pop d
     pop b

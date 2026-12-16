@@ -300,7 +300,7 @@ Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
 
 ```basic
-CLEAR 0,50928: LOADM "Z100": KILL "Z100.CO": CALL 50928
+CLEAR 0,50912: LOADM "Z100": KILL "Z100.CO": CALL 50912
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
@@ -453,7 +453,10 @@ Game text scrolls in rows 1–7. Row 8, the Model 100's function-key label
 row, holds a reverse-video status line: the location on the left, and
 `Score:N  Moves:N` (or `Time: H:MM am` for time games) on the right. z100
 locks that row with the ROM's `ESC T` while a game runs, so text never scrolls
-over it, and unlocks it (`ESC U`) on exit. `[more]` appears after six lines.
+over it, and unlocks it (`ESC U`) on exit. `[more]` appears after six lines,
+but only if more text follows: a screenful that ends with a blank line and
+the `>` prompt needs no key press, and a blank line after a full screen is
+dropped rather than shown after `[more]`.
 
 The status line is a build option. `STATUS=0` builds v0.1's screen instead:
 no status line, 8 rows of text, `[more]` after seven lines, and the header
