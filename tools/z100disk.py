@@ -24,7 +24,8 @@ Slots of 256 bytes, 5 per 1280-byte physical sector:
               per machine: z100 runs the one made with its own build)
 TPDD1: slot s is physical sector s // 5, logical sector s % 5 + 1, every
        sector formatted with 256-byte logical sectors (size code 3);
-       80 sectors, so stories up to 399 pages (102,144 bytes).
+       80 sectors, so stories up to 379 pages (97,024 bytes) with two
+       copies of the SAVE code, 389 (99,584 bytes) with one.
 TPDD2: slot s is record s // 5 (track r // 2, sector r % 2) at offset
        (s % 5) * 256; 160 records, so any version 3 story fits.
 

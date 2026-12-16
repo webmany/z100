@@ -348,8 +348,8 @@ TPDD floppy in one file, holding one game in z100's layout. Use one when
 the drive can't seek: it's the way to play a story over 64K from a real
 TPDD1, and from a TPDD emulator it plays about as fast as a `.Z3` file
 (see the load times below). Pick `.pdd1` for a TPDD1 and `.pdd2` for a TPDD2; a
-TPDD1 disk holds stories up to 102,144 bytes, a TPDD2 disk any version 3
-story.
+TPDD1 disk holds stories up to 97,024 bytes (with the SAVE code for both
+machines), a TPDD2 disk any version 3 story.
 
 1. Make the image, with the packager window (**Story goes on: TPDD disk
    drive**, then **TPDD1 story disk** or **TPDD2 story disk**) or:
