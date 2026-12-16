@@ -241,7 +241,7 @@ described below (file mode, over a serial cable), but not with a real
 drive.
 
 There's no TPDD version for the Tandy 200. A Tandy 200 RAM bank has
-about 19.5K for programs, and z100's 11K of code plus a game's dynamic
+about 19.5K for programs, and z100's 10K of code plus a game's dynamic
 memory (Zork I: 11.6K) doesn't fit in that, so on the Tandy 200 z100 runs
 from REX.
 
@@ -266,7 +266,8 @@ or use the [packager window](#the-easy-way-the-packager-window) with
    (an SD card TPDD2). `tools/z100disk.py STORY --name ZORK1 --split DIR`
    (or `make GAME=... NAME=ZORK1 split`) writes `ZORK00.DO`, `ZORK01.DO`, …
    up to `ZORKA5.DO` for Zork I's 83K: the first 4 characters of the name,
-   then the piece number in hex. Copy them all to the drive. z100 reads a
+   then the piece number in hex. Copy them all to the drive (with
+   `Z100SV.DO`, below). z100 reads a
    page by opening its piece and reading forward to it, and keeps the
    piece open, so reading on from there costs nothing extra. It's slower
    than the other ways on pages scattered across the story (in tests with
@@ -278,15 +279,28 @@ or use the [packager window](#the-easy-way-the-packager-window) with
 3. **A z100 story disk** made by `tools/z100disk.py` (or `make disk`). A
    TPDD1 file can't be longer than 64K, so the story goes on its own disk in
    z100's layout, read by sector: TPDD1 FDC-mode reads of 256-byte logical
-   sectors, or TPDD2 sector-cache reads. The disk holds just the one story,
-   and a TPDD1 disk holds stories up to 102,144 bytes (Zork I fits;
-   Hitchhiker's, 113K, needs a TPDD2 disk). Don't save other files on a
-   story disk. The image files are in the formats of the dl2 TPDD emulator
+   sectors, or TPDD2 sector-cache reads. The disk holds just the one story
+   and z100's SAVE and RESTORE code (below), and a TPDD1 disk holds stories
+   up to 97,024 bytes (Zork I fits; Hitchhiker's, 113K, needs a TPDD2
+   disk). Don't save other files on a story disk. The image files are in the formats of the dl2 TPDD emulator
    (`.pdd1`, `.pdd2`); dl2 can serve them, and writing one to a real disk
    needs a tool that writes TPDD disk images.
 
 z100 keeps story pages in a RAM cache that uses whatever RAM is left. When
 a save file or transcript needs room, the cache gives it pages.
+
+**SAVE and RESTORE** aren't in `Z100.CO`: to leave more RAM for the cache,
+their code is a separate file, `Z100SV.DO`, which z100 reads from the drive
+into 10 of the cache's pages while a SAVE or RESTORE runs (about 4 s from
+`tools/tpddemu.py`), then gives the pages back to the cache. `make co` and
+the packager window write it next to `Z100.CO`. In file and split modes,
+copy `Z100SV.DO` to the drive with the story. A story disk has it built in
+(`make disk` puts on the copies for the Model 100 and the PC-8201A that
+`make co` has built), so remake the disk when you rebuild `Z100.CO`. Each
+build has its own `Z100SV.DO`: with a missing or old one, SAVE and RESTORE
+say `No SAVE/RESTORE code for this Z100.CO` and fail, and the game goes
+on. With less than 14 pages of cache (very little free RAM) they say `Not
+enough RAM`.
 
 **Loading it.** Put `Z100.CO` and `Z100.BA` in RAM (with TS-DOS, TEENY
 or a serial transfer), then pick `Z100.BA` in the main menu. `make co` and
@@ -300,13 +314,13 @@ Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
 
 ```basic
-CLEAR 0,50880: LOADM "Z100": KILL "Z100.CO": CALL 50880
+CLEAR 0,52672: LOADM "Z100": KILL "Z100.CO": CALL 52672
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,50592: BLOAD "Z100": KILL "Z100.CO": EXEC 50592
+CLEAR 0,52368: BLOAD "Z100": KILL "Z100.CO": EXEC 52368
 ```
 
 `KILL` removes the file's copy so it doesn't take RAM twice: on a 32K
@@ -314,13 +328,14 @@ machine, z100 can't start straight from `Z100.CO` in the menu, because the
 file and the loaded code together leave too little RAM for the game. Next
 time, copy `Z100.CO` in again and pick `Z100.BA` (a second `CALL` says
 "Load Z100.CO again to play": z100 lets its buffers use the RAM of the
-code that only runs at start, which gives the story cache about 680 more
+code that only runs at start, which gives the story cache about 710 more
 bytes). The address changes when z100 does, so use the one `make co`
 prints.
 
-**Changing games.** `Z100.CO` and `Z100.BA` work with any version 3
-game: they depend only on the z100 build, so they need replacing only
-when you rebuild z100 (new options or a new version). The game is picked
+**Changing games.** `Z100.CO`, `Z100.BA` and `Z100SV.DO` work with any
+version 3 game: they depend only on the z100 build, so they need replacing
+only when you rebuild z100 (new options or a new version), and then
+together. The game is picked
 at each start from what's on the drive: in file mode the first `.Z3` file
 in the drive's directory (`tools/tpddemu.py` lists files alphabetically,
 so `HITCH.Z3` comes before `ZORK1.Z3`). The simplest is one `.Z3` on the
@@ -373,9 +388,9 @@ other key ends z100 as before. In file mode the drive has to have kept the
 `.Z3` file open: if `tools/tpddemu.py` was restarted, trying again doesn't
 help.
 
-**RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
+**RAM.** z100 takes 10K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
-other files has room for that and an 11-page cache with Zork I; every other
+other files has room for that and a 20-page cache with Zork I; every other
 page means a disk read (about 0.4 s from the emulator at 19200 baud), so
 more free RAM makes play faster. A 32K PC-8201A has about 600 bytes less
 (its RAM ends at F380h), so a slightly smaller cache. A 16K or 24K

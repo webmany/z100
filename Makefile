@@ -19,14 +19,16 @@
 #   make LGOP=~/Downloads/LEATHER.DAT test-lgop      same for Leather Goddesses (r59)
 #
 # TPDD version (Z100.CO, Model 100 / Tandy 102 or PC-8201A, no REX):
-#   make co         build/Z100.CO and its menu loader Z100.BA (MODEL=8201: build/pc8201/)
+#   make co         build/Z100.CO, its menu loader Z100.BA and Z100SV.DO (SAVE and
+#                   RESTORE, read from the drive) (MODEL=8201: build/pc8201/)
 #   make GAME=zork1.z3 NAME=ZORK1 DRIVE=1 disk   story disk image for a TPDD1
 #                   (DRIVE=2: TPDD2) -> build/disks/ZORK1.pdd1
 #   make GAME=zork1.z3 NAME=ZORK1 split   512-byte files for split mode (drives that
 #                   serve files but can't seek) -> build/disks/ZORK1/ZORK00.DO ...
+#                   (and Z100SV.DO)
 #   make test-tpdd  self-test from an emulated TPDD2 disk, a file and 512-byte files
 #   make ZORK1=~/Downloads/zork1.dat test-zork1-tpdd  Zork I: TPDD1, TPDD2, file,
-#                   512-byte files
+#                   512-byte files, and SAVE/RESTORE from each
 #
 # Options for any of these:
 #   MODEL=8201  NEC PC-8201A instead of the Model 100 / Tandy 102
@@ -76,6 +78,7 @@ RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201)$(if $(IS200)
            $(if $(filter 0,$(STATUS)),--no-status-line) $(if $(filter sharp,$(REX)),--rex-sharp)
 # TPDD version: the file is Z100.CO on every machine
 CO       = build/$(if $(IS8201),pc8201/)Z100.CO
+SV       = $(dir $(CO))Z100SV.DO
 TPTEST   = $(RUNTEST) --co $(CO)
 # REX Manager and the BASIC smoke test only run on the Model 100, and the
 # REX Manager test drives REX 4.x's menus (REX# has its own manager)
@@ -158,23 +161,27 @@ $(CO): src/z100.asm tools/asm85.py tools/z100co.py FORCE
 	    -D fastscreen=$(FASTSCREEN) -D fastlcd=$(FASTLCD) -D cmdkeys=$(CMDKEYS) \
 	    -D transcript=$(TRANSCRIPT)
 
-disk:
+# the disk holds Z100SV.DO from build/ and build/pc8201/ (those built)
+disk: $(CO)
 	@test -n "$(GAME)" || (echo "usage: make GAME=story.z3 NAME=ZORK1 DRIVE=1 disk" && false)
 	@mkdir -p build/disks
 	$(DISK) $(GAME) $(if $(NAME),--name $(NAME)) --drive $(DRIVE) \
 	    -o build/disks/$(or $(NAME),story).pdd$(DRIVE)
 
-split:
+split: $(CO)
 	@test -n "$(GAME)" || (echo "usage: make GAME=story.z3 NAME=ZORK1 split" && false)
 	$(DISK) $(GAME) $(if $(NAME),--name $(NAME)) --split build/disks/$(or $(NAME),story)
+	cp $(SV) build/disks/$(or $(NAME),story)/
 
 # the self-test story is 127K: too big for a TPDD1 disk, so TPDD2 and file mode
 test-tpdd: $(CO) build/stories/far_side.z3
 	@mkdir -p build/disks/files
 	$(DISK) build/stories/far_side.z3 --name FARSD --drive 2 -o build/disks/FARSD.pdd2
 	cp build/stories/far_side.z3 build/disks/files/FARSD.Z3
+	cp $(SV) build/disks/files/
 	rm -rf build/disks/split
 	$(DISK) build/stories/far_side.z3 --name FARSD --split build/disks/split
+	cp $(SV) build/disks/split/
 	$(TPTEST) tests/far_side_tpdd2.json tests/far_side_tpddfile.json tests/far_side_tpddsplit.json
 
 test-zork1-tpdd: $(CO)
@@ -183,10 +190,13 @@ test-zork1-tpdd: $(CO)
 	$(DISK) $(ZORK1) --name ZORK1 --drive 1 -o build/disks/ZORK1.pdd1
 	$(DISK) $(ZORK1) --name ZORK1 --drive 2 -o build/disks/ZORK1.pdd2
 	cp $(ZORK1) build/disks/zfiles/ZORK1.Z3
+	cp $(SV) build/disks/zfiles/
 	rm -rf build/disks/zsplit
 	$(DISK) $(ZORK1) --name ZORK1 --split build/disks/zsplit
+	cp $(SV) build/disks/zsplit/
 	$(TPTEST) tests/zork1_tpdd1.json tests/zork1_tpdd2.json tests/zork1_tpddfile.json \
-	    tests/zork1_tpddsplit.json
+	    tests/zork1_tpddsplit.json tests/zork1_save_tpdd1.json tests/zork1_save_tpdd2.json \
+	    tests/zork1_save_tpddfile.json tests/zork1_save_tpddsplit.json
 
 clean:
 	rm -rf build/z100-*.bin build/z100-*.lst build/stories build/rex/*.bx \

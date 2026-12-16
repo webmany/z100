@@ -12,9 +12,19 @@
 """Build Z100.CO, the TPDD version of z100, for the Model 100 / Tandy 102
 (or, with -D pc8201=1, the NEC PC-8201A).
 
-Assembles src/z100.asm with -D tpdd=1 twice: once to learn the code's size,
-then at the address that ends it just below MAXRAM (F5F0h; PC-8201A F380h),
-and writes a .CO file (load address, length, entry address, then the code).
+Assembles src/z100.asm with -D tpdd=1: once to learn the code's size, then
+at the address that ends it just below MAXRAM (F5F0h; PC-8201A F380h), and
+writes a .CO file (load address, length, entry address, then the code).
+
+SAVE and RESTORE aren't in the .CO: they're an overlay that z100 reads from
+the drive into its page cache when one of them runs, written next to the
+.CO as Z100SV.DO (and put on story disks by z100disk.py). It's assembled at
+two page addresses (0 and 100h); the bytes that differ by 1 are the high
+bytes of its own addresses, which z100 adds its load page to. The file is
+the code (assembled at 0), then that list: each byte the distance to the
+next byte to relocate (255: move on 255 without relocating), 0 at the end.
+A build id, a checksum of the .CO and the overlay, is set in both so that
+z100 doesn't run an overlay from another build.
 
     z100co.py [src/z100.asm] [-o build/Z100.CO] [--lst FILE] [-D NAME=VALUE ...]
 
@@ -31,6 +41,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from asm85 import AsmError, assemble, parse_number  # noqa: E402
@@ -43,20 +54,66 @@ def maxram(defines: dict[str, int]) -> int:
     return MAXRAM_PC8201 if defines.get("pc8201") else MAXRAM
 
 
-def build(src: str, defines: dict[str, int]) -> tuple[int, bytes, list[str]]:
-    d = dict(defines, tpdd=1, coorg=0x8000)
-    mem, _, _ = assemble(src, d)
-    size = max(mem) - min(mem) + 1
+OVNAME = "Z100SV.DO"
+# the overlay is assembled at 0 and 100h, the .CO at 8000h and up
+OVLIMIT = 0x8000
+
+
+def _main(mem: dict[int, int]) -> tuple[int, int]:
+    main = [a for a in mem if a >= OVLIMIT]
+    return min(main), max(main)
+
+
+def relocations(ov0: bytes, ov1: bytes) -> bytes:
+    """The overlay's relocation list (see above) from its code assembled at
+    0 and at 100h."""
+    out, last = bytearray(), 0
+    for i, (a, b) in enumerate(zip(ov0, ov1)):
+        if a == b:
+            continue
+        if b != (a + 1) & 255:
+            raise AsmError(f"overlay byte {i:04X} isn't relocatable ({a:02X} at 0, {b:02X} at 100h)")
+        gap = i - last
+        while gap >= 255:
+            out.append(255)
+            gap -= 255
+        out.append(gap)
+        last = i
+    return bytes(out + b"\0")
+
+
+def build(src: str, defines: dict[str, int]) -> tuple[int, bytes, list[str], bytes]:
+    """(load address, code, listing, overlay file)."""
     top = maxram(defines)
-    org = (top - size) & ~0xF
-    d["coorg"] = org
-    mem, syms, listing = assemble(src, d)
-    lo, hi = min(mem), max(mem)
-    if lo != org or hi >= top:
-        raise AsmError(f"code at {lo:04X}-{hi:04X} doesn't fit below {top:04X}")
-    code = bytes(mem.get(a, 0) for a in range(lo, hi + 1))
+    pages = 10
+    for _ in range(5):
+        d = dict(defines, tpdd=1, coorg=0x8000, ovorg=0, ovpages=pages)
+        lo, hi = _main(assemble(src, d)[0])
+        org = (top - (hi - lo + 1)) & ~0xF
+        d["coorg"] = org
+        mem, syms, listing = assemble(src, d)
+        mem1 = assemble(src, dict(d, ovorg=0x100))[0]
+        lo, hi = _main(mem)
+        if lo != org or hi >= top:
+            raise AsmError(f"code at {lo:04X}-{hi:04X} doesn't fit below {top:04X}")
+        code = bytearray(mem.get(a, 0) for a in range(lo, hi + 1))
+        if bytes(mem1.get(a, 0) for a in range(lo, hi + 1)) != code:
+            raise AsmError("the .CO's code depends on where the overlay is (use ovbase+n)")
+        n = syms["ovcend"]
+        ov = bytearray(mem.get(a, 0) for a in range(n))
+        ov += relocations(bytes(ov), bytes(mem1.get(a + 0x100, 0) for a in range(n)))
+        need = (len(ov) + 255) // 256
+        if need == pages:
+            break
+        pages = need
+    else:
+        raise AsmError("the overlay's size doesn't settle")
+    ident = zlib.crc32(bytes(code) + bytes(ov)) & 0xFFFF or 1
+    ov[6:8] = ident.to_bytes(2, "little")
+    at = syms["ovidck"] + 1 - org
+    code[at:at + 2] = ident.to_bytes(2, "little")
     listing += ["", "Symbols:"] + [f"  {k:<24} {syms[k]:04X}" for k in sorted(syms)]
-    return org, code, listing
+    return org, bytes(code), listing, bytes(ov)
 
 
 def co_file(org: int, code: bytes) -> bytes:
@@ -173,7 +230,7 @@ def main() -> int:
         k, _, v = item.partition("=")
         defines[k] = parse_number(v) if v else 1
     try:
-        org, code, listing = build(open(args.src, encoding="latin-1").read(), defines)
+        org, code, listing, ov = build(open(args.src, encoding="latin-1").read(), defines)
     except AsmError as e:
         print(f"{args.src}: {e}", file=sys.stderr)
         return 1
@@ -181,12 +238,16 @@ def main() -> int:
     open(args.out, "wb").write(co_file(org, code))
     ba = os.path.join(os.path.dirname(args.out), "Z100.BA")
     open(ba, "wb").write(loader_ba(org, bool(defines.get("pc8201")), len(code)))
+    ovpath = os.path.join(os.path.dirname(args.out), OVNAME)
+    open(ovpath, "wb").write(ov)
     if args.lst:
         open(args.lst, "w").write("\n".join(listing) + "\n")
     machine = "PC-8201A" if defines.get("pc8201") else "Model 100"
     print(f"{args.out}: {len(code)} bytes at {org:04X}h; on the {machine}:")
     print(f"  {start_line(org, bool(defines.get('pc8201')))}")
     print(f"  (or copy {ba} too and pick Z100.BA in the menu)")
+    print(f"{ovpath}: SAVE and RESTORE, {len(ov)} bytes ({(len(ov) + 255) // 256} pages):"
+          " put it on the drive (file and split modes)")
     return 0
 
 

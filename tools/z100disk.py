@@ -16,9 +16,12 @@ the TPDD's own file system (a TPDD1 file can't be longer than 64K, and its
 sector chaining isn't documented). Don't save other files on a story disk.
 
 Slots of 256 bytes, 5 per 1280-byte physical sector:
-  slot 0      header: "Z100TPDD", name (5 chars), format version 1,
-              story pages (2 bytes, big-endian), story length (3 bytes)
+  slot 0      header: "Z100TPDD", name (5 chars), format version 2,
+              story pages (2 bytes, big-endian), story length (3 bytes),
+              SAVE code copies (1 byte), slots per copy (1 byte)
   slot p+1    story bytes p*256 .. p*256+255
+  then        the copies of Z100SV.DO, z100's SAVE and RESTORE code (one
+              per machine: z100 runs the one made with its own build)
 TPDD1: slot s is physical sector s // 5, logical sector s % 5 + 1, every
        sector formatted with 256-byte logical sectors (size code 3);
        80 sectors, so stories up to 399 pages (102,144 bytes).
@@ -30,6 +33,11 @@ Images use the dl2 emulator's formats (github.com/bkw777/dl2):
   .pdd2: 160 records of [12-byte ID][1 byte][1280 data]
 
     z100disk.py STORY.z3 [--name ZORK1] [--drive 1|2] [-o ZORK1.pdd1]
+                [--save build/Z100SV.DO ...]
+
+--save gives the SAVE code files; by default build/Z100SV.DO and
+build/pc8201/Z100SV.DO, those that exist (make co, make MODEL=8201 co).
+Remake the disk after rebuilding Z100.CO, or SAVE and RESTORE won't run.
 
 --split DIR instead writes the story as 512-byte files for z100's split
 mode, for drives and emulators that serve files but can't seek or read
@@ -61,9 +69,14 @@ class DiskError(Exception):
     pass
 
 
+# slots one copy of the SAVE code (Z100SV.DO) takes
+SAVE_SLOTS = 10
+
+
 def capacity(drive: int) -> int:
-    """The most story bytes a TPDD1 or TPDD2 story disk holds (slot 0 is the header)."""
-    return (RECORDS[drive] * PER_SECTOR - 1) * SLOT
+    """The most story bytes a TPDD1 or TPDD2 story disk holds with one copy
+    of the SAVE code (slot 0 is the header)."""
+    return (RECORDS[drive] * PER_SECTOR - 1 - SAVE_SLOTS) * SLOT
 
 
 def check_story(story: bytes) -> bytes:
@@ -77,21 +90,42 @@ def check_story(story: bytes) -> bytes:
     return story[:length]
 
 
-def slots(story: bytes, name: str) -> list[bytes]:
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+DEFAULT_SAVE = [os.path.join(ROOT, "build", "Z100SV.DO"), os.path.join(ROOT, "build", "pc8201", "Z100SV.DO")]
+
+
+def default_save() -> list[bytes]:
+    """The SAVE code files make co has built (Model 100, PC-8201A)."""
+    found = [open(f, "rb").read() for f in DEFAULT_SAVE if os.path.exists(f)]
+    if not found:
+        raise DiskError("no build/Z100SV.DO: run make co first, or give --save")
+    return found
+
+
+def slots(story: bytes, name: str, save: list[bytes]) -> list[bytes]:
     pages = (len(story) + SLOT - 1) // SLOT
-    head = (MAGIC + name[:5].upper().ljust(5).encode("ascii") + bytes([1])
-            + pages.to_bytes(2, "big") + len(story).to_bytes(3, "big"))
+    stride = max((len(s) + SLOT - 1) // SLOT for s in save) if save else 0
+    head = (MAGIC + name[:5].upper().ljust(5).encode("ascii") + bytes([2])
+            + pages.to_bytes(2, "big") + len(story).to_bytes(3, "big")
+            + bytes([len(save), stride]))
     out = [head.ljust(SLOT, b"\0")]
     for p in range(pages):
         out.append(story[p * SLOT:(p + 1) * SLOT].ljust(SLOT, b"\0"))
+    for s in save:
+        out += [s[i:i + SLOT].ljust(SLOT, b"\0") for i in range(0, stride * SLOT, SLOT)]
     return out
 
 
-def image(story: bytes, name: str, drive: int) -> bytes:
-    story = check_story(story)
-    if len(story) > capacity(drive):
-        raise DiskError(f"story is {len(story)} bytes; a TPDD{drive} story disk holds at most {capacity(drive)}")
-    data = slots(story, name)
+def image(story: bytes, name: str, drive: int, save: list[bytes] | None = None) -> bytes:
+    """A story disk image, with the SAVE code files in save (default:
+    default_save())."""
+    if save is None:
+        save = default_save()
+    data = slots(check_story(story), name, save)
+    if len(data) > RECORDS[drive] * PER_SECTOR:
+        cap = (RECORDS[drive] * PER_SECTOR - (len(data) - (len(story) + SLOT - 1) // SLOT)) * SLOT
+        raise DiskError(f"story is {len(story)} bytes; a TPDD{drive} story disk holds at most {cap}"
+                        " (with the SAVE code)")
     out = bytearray()
     for r in range(RECORDS[drive]):
         sector = b"".join(data[r * PER_SECTOR:(r + 1) * PER_SECTOR]).ljust(DATA, b"\0")
@@ -122,6 +156,8 @@ def main() -> int:
     ap.add_argument("--drive", type=int, choices=(1, 2), default=1, help="TPDD1 (default) or TPDD2")
     ap.add_argument("-o", "--out", help="image file (default NAME.pdd1 / NAME.pdd2)")
     ap.add_argument("--split", metavar="DIR", help="write 512-byte files for split mode into DIR instead")
+    ap.add_argument("--save", action="append", metavar="FILE",
+                    help="Z100SV.DO to put on the disk (repeatable; default: those make co built)")
     args = ap.parse_args()
     name = (args.name or os.path.basename(args.story).split(".")[0])[:5].upper()
     if args.split:
@@ -137,7 +173,8 @@ def main() -> int:
         return 0
     out = args.out or f"{name}.pdd{args.drive}"
     try:
-        img = image(open(args.story, "rb").read(), name, args.drive)
+        save = [open(f, "rb").read() for f in args.save] if args.save else None
+        img = image(open(args.story, "rb").read(), name, args.drive, save)
     except DiskError as e:
         print(f"z100disk: {e}", file=sys.stderr)
         return 1

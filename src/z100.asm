@@ -474,6 +474,7 @@ tpinit:
     xra a
     sta tpnosk
     sta tptry
+    sta tpovl
     sta tpslen  ;no split story seen
     lxi h,rsmode ;19200 baud, 8N1
     if pc8201
@@ -548,12 +549,21 @@ tpmlp:
     lxi b,5
     call memcopy
     mov a,m ;format version
-    cpi 1
+    cpi 2
     jnz tpnotz
     inx h
     mov d,m ;story pages (big-endian)
     inx h
     mov e,m
+    inx h ;story length (3 bytes)
+    inx h
+    inx h
+    inx h
+    mov a,m ;SAVE code copies
+    sta tpovn
+    inx h
+    mov a,m ; slots apart
+    sta tpovs
     xchg
     shld tpnpg
     xra a
@@ -626,6 +636,11 @@ tpffnd:
     lxi b,5
     call memcopy
     pop h
+    push h
+    lxi d,tpz3nm
+    lxi b,9
+    call memcopy
+    pop h
     xchg
     lhld tpbuf
     lxi b,146
@@ -651,6 +666,10 @@ tpffnd:
     ora a
     jnz tpfno
     ;page 0 at +256 (offsets 0-255)
+    mvi a,0fdh ;the .Z3 (see tpsref)
+    sta tpcur
+    xra a
+    sta tppos
     mvi a,3
     sta tptype
     lhld tpbuf
@@ -2345,14 +2364,24 @@ zro04:
     
 zro05:
   ;save ?(label)
+    if tpdd
+    xra a ;ovbase+0: savegame
+    call ovrun
+    else
     call savegame
+    endif
     cc branchtrue  ; branch(true)
     cnc branchfalse ; branch(false)
     jmp t1cret
     
 zro06:
   ;restore ?(label)
+    if tpdd
+    mvi a,3 ;ovbase+3: restoregame
+    call ovrun
+    else
     call restoregame
+    endif
     if transcript
     call tsync ;keep SCRIPT across RESTORE
     endif
@@ -2647,6 +2676,24 @@ outrnd:
     inx h
     ret
     
+    if tpdd
+;The TPDD build keeps SAVE and RESTORE
+; (from here to ovcend, less myscnemp)
+; on the drive: an overlay that ovrun
+; loads into the page cache only while
+; one of them runs. It's assembled at
+; ovorg, a page boundary; z100co.py
+; lists the bytes to relocate (high
+; bytes of addresses in it) after the
+; code, and sets the build id.
+ovres1 equ $
+    org ovorg
+ovbase:
+    jmp savegame    ;ovbase+0
+    jmp restoregame ;ovbase+3
+    dw 0 ;build id (z100co.py)
+    dw (ovcend - ovbase) ;the list
+    endif
 fnprompt:   db 'enter filename: '
 fnpromptend:
 
@@ -2851,6 +2898,10 @@ sgfail:
     ret
 
 ;
+    if tpdd
+ovpc1 equ $
+    org ovres1 ;(transcripts use it too)
+    endif
 myscnemp:
     lxi h,dirpre
     lxi b,0bh
@@ -2863,6 +2914,10 @@ myscnemplp:
     jc myscnemplp
     ora c ;clear zero flag
     ret
+    if tpdd
+ovres2 equ $
+    org ovpc1
+    endif
 
     
 ;helper for savegame
@@ -4732,6 +4787,10 @@ t32ge:
     call putl
     pop b
     ret
+    endif
+    if tpdd
+ovcend:
+    org ovres2
     endif
 
 
@@ -9567,9 +9626,15 @@ tpretry:
 tprd1:
     lda tptype
     cpi 3
+    jc tprdk
+    lda tpovl
+    ora a
+    jnz tpord
+    lda tptype
+    cpi 3
     jz tpfrd
-    cpi 4
-    jz tpsrd
+    jmp tpsrd
+tprdk:
     push d
     ;b = sector (slot/5), c = slot mod 5
     mvi b,0ffh
@@ -9807,7 +9872,13 @@ tpfzl:
     ret
 
 ;file mode: slot hl (page hl-1) to de
+; (opening the .Z3 again if Z100SV.DO
+; was read, or after an error)
 tpfrd:
+    push h
+    lxi b,0fd00h ;the .Z3, chunk 0
+    call tpsto
+    pop h
     dcx h
     xra a
     push d
@@ -9831,6 +9902,7 @@ tpsrd:
     mov a,l
     rar
     mov b,a
+tpsrdb:
     call tpsto
     call tpf128
     call tpf128
@@ -9838,6 +9910,15 @@ tpsrd:
     inr m
     inr m
     ret
+
+;file and split modes: 256-byte chunk
+; hl of Z100SV.DO to de
+tpord:
+    mov a,l
+    add a
+    mov c,a
+    mvi b,0feh
+    jmp tpsrdb
 
 ;split mode: opens piece b if it isn't
 ; the open one (or it's past chunk c),
@@ -9866,7 +9947,7 @@ tpsop:
     push b
     mov a,b
     call tpsref
-    jc tpderr ;no such piece
+    jc tpsmis ;no such file
     lxi h,tpopen
     call spkt
     lxi h,tpkt
@@ -9895,11 +9976,17 @@ tpskp:
     lxi h,tppos
     inr m
     jmp tpskp
+tpsmis:
+    lda tpovl
+    ora a
+    jnz ovbad ;no Z100SV.DO
+    jmp tpderr
 
 ;sends a Dir reference for piece a:
 ; "ZZ", 00h, 26, the name "PPPPnn.DO"
 ; (stem padded to 6, name to 24), 'F',
-; 0 (reference), checksum
+; 0 (reference), checksum. Piece FDh is
+; file mode's .Z3, FEh Z100SV.DO.
 ;outpar: carry set if there's no such
 ; file
 tpsref:
@@ -9912,6 +9999,14 @@ tpsref:
     call tpsb
     mvi a,26
     call tpsb
+    pop psw
+    push psw
+    lxi h,tpz3nm
+    cpi 0fdh
+    jz tpsr9
+    lxi h,ovname
+    cpi 0feh
+    jz tpsr9
     lxi h,tpspre
     lda tpslen
     mov b,a
@@ -9949,6 +10044,17 @@ tpsr2:
     call tpsb
     mvi a,'O'
     call tpsb
+    jmp tpsr15
+tpsr9:
+    pop psw
+    mvi b,9
+tpsr9l:
+    mov a,m
+    call tpsb
+    inx h
+    dcr b
+    jnz tpsr9l
+tpsr15:
     mvi b,15 ;to 24 chars
 tpsr3:
     mvi a,' '
@@ -10118,6 +10224,9 @@ tpmnod: db 'No answer from the disk drive',0
 tpmerr: db 'Disk read error',0
 tpmnot: db 'Not a z100 story disk',0
 tpmmem: db 'Not enough RAM',0
+tpmov: db 'No SAVE/RESTORE code for this',10
+    db 'Z100.CO (Z100SV.DO, see README)',0
+ovname: db 'Z100SV.DO'
 tpmsk: db 'The drive has a .Z3 file but',10
     db "can't seek in it, and no z100",10
     db 'story disk (see README)',0
@@ -10366,6 +10475,200 @@ tzcopy:
     mov a,b
     ora c
     jnz tzcopy
+    ret
+;SAVE (a = 0) or RESTORE (a = 3): the
+; code is an overlay (see ovbase), read
+; into the top ovpages cache slots for
+; the time it runs. A story disk holds
+; tpovn copies of it after the story,
+; tpovs slots apart (one per machine);
+; in file and split modes it's the file
+; Z100SV.DO. Fails (with a message) if
+; the cache can't spare the slots, or
+; there's no copy with this build's id.
+;outpar: carry set if it worked
+ovrun:
+    push psw
+    lda cn
+    sui (ovpages + 4)
+    jc ovnmem
+    call ovcut
+    lxi h,0
+    dad sp
+    shld ovsp
+    lda tptype
+    cpi 3
+    jnc ovfile
+    lhld tpnpg
+    inx h ;the first copy's slot
+    lda tpovn
+ovdlp:
+    ora a
+    jz ovbad
+    push psw
+    push h
+    call ovload
+    pop h
+    jz ovdok
+    lda tpovs
+    add l
+    mov l,a
+    mvi a,0
+    adc h
+    mov h,a
+    pop psw
+    dcr a
+    jmp ovdlp
+ovdok:
+    pop psw
+    jmp ovgo
+ovfile:
+    mvi a,1
+    sta tpovl
+    lxi h,0
+    call ovload
+    lxi h,tpovl
+    mvi m,0
+    jnz ovbad
+ovgo:
+    ;relocate: the list is bytes, each
+    ; the distance to the next high
+    ; byte to add the base page to
+    ; (255: just move on 255), 0 ends it
+    lda ctoph
+    mov b,a
+    mov h,a
+    mvi l,8
+    mov e,m
+    inx h
+    mov a,m
+    add b
+    mov h,a
+    mov l,e
+    mov d,b
+    mvi e,0
+ovrlp:
+    mov a,m
+    inx h
+    ora a
+    jz ovcall
+    mov c,a
+    add e
+    mov e,a
+    jnc ovrnc
+    inr d
+ovrnc:
+    mov a,c
+    inr a
+    jz ovrlp
+    ldax d
+    add b
+    stax d
+    jmp ovrlp
+ovcall:
+    pop psw
+    mov l,a
+    mov h,b
+    call ovpchl
+    push psw
+    call ovback
+    pop psw
+    ret
+ovpchl:
+    pchl
+;no copy for this build
+ovbad:
+    lhld ovsp
+    sphl
+    ei
+    xra a
+    sta tptry
+    sta tpovl
+    call ovback
+    lxi h,tpmov
+    jmp ovmsg
+ovnmem:
+    lxi h,tpmmem
+ovmsg:
+    if fastscreen
+    call vflush
+    endif
+    call tpputs
+    call tpcr
+    call lcd
+    pop psw
+    ana a ;failed
+    ret
+
+;reads ovpages slots from slot hl into
+; the hidden slots
+;outpar: z if they have this build's id
+ovload:
+    lda ctoph
+    mov d,a
+    mvi e,0
+    mvi b,ovpages
+ovllp:
+    push b
+    push d
+    push h
+    call tpread
+    pop h
+    pop d
+    pop b
+    inx h
+    inr d
+    dcr b
+    jnz ovllp
+    lda ctoph
+    mov h,a
+    mvi l,6
+ovidck:
+    lxi d,0 ;build id (z100co.py)
+    mov a,m
+    cmp e
+    rnz
+    inx h
+    mov a,m
+    cmp d
+    ret
+
+;hides the top ovpages cache slots from
+; the cache (their tags are skipped)
+ovcut:
+    lda ctoph
+    sui ovpages
+    sta ctoph
+    lhld ctags
+    lxi d,(2 * ovpages)
+    dad d
+    shld ctags
+    lda cn
+    sui ovpages
+    jmp ovset
+;gives them back, empty
+ovback:
+    lda ctoph
+    adi ovpages
+    sta ctoph
+    lhld ctags
+    lxi d,(0 - 2 * ovpages)
+    dad d
+    shld ctags
+    mvi b,(2 * ovpages)
+ovblp:
+    mvi m,0ffh
+    inx h
+    dcr b
+    jnz ovblp
+    lda cn
+    adi ovpages
+ovset:
+    sta cn
+    xra a
+    sta cnext
+    lxi h,0ffffh
+    shld clast
     ret
     endif
 
@@ -11349,7 +11652,15 @@ tpcur equ (roimg + 32) ;split: open
 tppos equ (tpcur + 1)  ; its next chunk
 tpspre equ (tppos + 1) ; name prefix (4)
 tpslen equ (tpspre + 4); its length
-tpvend equ (tpslen + 1)
+tpz3nm equ (tpslen + 1); file mode:
+                       ; the .Z3's name
+tpovn equ (tpz3nm + 9) ;story disk: SAVE
+                       ; code copies,
+tpovs equ (tpovn + 1)  ; slots apart
+tpovl equ (tpovs + 1)  ;1: tpread reads
+                       ; Z100SV.DO
+ovsp equ (tpovl + 1)   ;ovrun's stack
+tpvend equ (ovsp + 2)
     else
 tpvend equ (ramfuncs + 2)
     endif

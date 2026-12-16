@@ -1,0 +1,29 @@
+{
+  "name": "Zork I SAVE and RESTORE from 512-byte story files (split mode) (Z100.CO)",
+  "more": " ",
+  "status_line": true,
+  "status": "West of House  Score:0  Moves:2",
+  "prompt": ">",
+  "type": [
+    "open mailbox\n",
+    "save\n",
+    {
+      "text": "ZSV\n",
+      "after": "enter filename:"
+    },
+    "north\n",
+    "restore\n",
+    {
+      "text": "ZSV\n",
+      "after": "enter filename:"
+    },
+    "look\n"
+  ],
+  "expect": "zork1_save.expected",
+  "timeout": 600,
+  "tpdd": {
+    "co": "../build/Z100.CO",
+    "files": "../build/disks/zsplit"
+  },
+  "prompt_timeout": 300
+}

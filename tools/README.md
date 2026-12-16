@@ -65,12 +65,17 @@ python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --split OUTDIR            # 512
 
 These are for `Z100.CO`, the TPDD version. A story disk image holds one
 story in z100's own layout, read by sector, in the dl2 emulator's
-`.pdd1`/`.pdd2` formats. A TPDD1 disk holds stories up to 102,144 bytes,
-and a TPDD2 disk holds any version 3 story. `--split` instead writes
+`.pdd1`/`.pdd2` formats, followed by z100's SAVE and RESTORE code: the
+`Z100SV.DO` files that `make co` built (`build/Z100SV.DO` and
+`build/pc8201/Z100SV.DO`, those that exist; `--save FILE` picks others).
+Remake the disk whenever you rebuild `Z100.CO`, or SAVE and RESTORE say
+there's no code for it. A TPDD1 disk holds stories up to 97,024 bytes with
+both machines' copies (99,584 with one), and a TPDD2 disk holds any
+version 3 story. `--split` instead writes
 `ZORK00.DO`, `ZORK01.DO`, … for drives that serve files but can't seek or
-read sectors, such as the Backpack Drive. For an emulator that can seek
-(`tpddemu.py`, for one), no tool is needed: copy the story to the drive as
-`NAME.Z3`.
+read sectors, such as the Backpack Drive; copy `Z100SV.DO` to the drive
+with them. For an emulator that can seek (`tpddemu.py`, for one), no tool
+is needed: copy the story to the drive as `NAME.Z3`, and `Z100SV.DO`.
 
 ## Building z100
 
@@ -82,8 +87,11 @@ python3 tools/z100co.py src/z100.asm -o build/pc8201/Z100.CO -D pc8201=1  # NEC 
 ```
 
 This assembles z100 with `tpdd=1` so that its code ends just below
-MAXRAM. It writes `Z100.CO`, plus `Z100.BA` next to it, a short BASIC
-loader made for that build. Pick `Z100.BA` in the menu to start z100.
+MAXRAM. It writes `Z100.CO`, plus two files next to it: `Z100.BA`, a short
+BASIC loader made for that build, and `Z100SV.DO`, the SAVE and RESTORE
+code, which z100 reads from the drive only while one of them runs (it's
+assembled twice, at two page addresses, to list the bytes z100 relocates
+when it loads it; a build id stops z100 running one from another build). Pick `Z100.BA` in the menu to start z100.
 The tool prints the load address and the `CLEAR … CALL` line, for starting
 it by hand. `make co` runs it. `-D` takes the same build options as
 `asm85.py`, such as `-D statusline=0`.

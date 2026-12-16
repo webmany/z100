@@ -52,7 +52,7 @@ RAM_OVERHEAD = 3500
 # RAM Z100.CO keeps at the top of RAM once started (its size less the startup
 # code the buffers reuse), roughly, and the fewest
 # story pages it will cache
-CO_SIZE = 11400
+CO_SIZE = 9700
 MIN_CACHE = 4 * 256
 
 
@@ -130,14 +130,15 @@ def assemble_interp(machine: str, rex: str, status: bool, options: dict[str, boo
     return bytes(mem.get(a, 0) for a in range(0x8000))
 
 
-def assemble_co(machine: str, status: bool, options: dict[str, bool]) -> tuple[int, bytes]:
-    """Z100.CO for the Model 100 / Tandy 102 or PC-8201A: (load address, file bytes)."""
+def assemble_co(machine: str, status: bool, options: dict[str, bool]) -> tuple[int, bytes, bytes]:
+    """Z100.CO for the Model 100 / Tandy 102 or PC-8201A: (load address, file
+    bytes, Z100SV.DO)."""
     import z100co
     defines = {"statusline": int(status), "pc8201": int(machine == "pc8201"),
                **feature_defines(options)}
     with open(SOURCE, encoding="latin-1") as f:
-        org, code, _lst = z100co.build(f.read(), defines)
-    return org, z100co.co_file(org, code)
+        org, code, _lst, ov = z100co.build(f.read(), defines)
+    return org, z100co.co_file(org, code), ov
 
 
 class App:
@@ -496,10 +497,16 @@ class App:
                     raise ValueError("That isn't a .CO file.")
                 org = co[0] | co[1] << 8
                 what = os.path.basename(self.interp_path.get())
+                sv = os.path.join(os.path.dirname(self.interp_path.get()), "Z100SV.DO")
+                if not os.path.exists(sv):
+                    raise ValueError("Z100SV.DO (SAVE and RESTORE) isn't next to that .CO: "
+                                     "they're built together.")
+                with open(sv, "rb") as fh:
+                    ov = fh.read()
             else:
                 self.root.config(cursor="watch")
                 self.root.update_idletasks()
-                org, co = assemble_co(self.machine.get(), self.status.get(), self.options())
+                org, co, ov = assemble_co(self.machine.get(), self.status.get(), self.options())
                 what = "{}, TPDD, {}{}".format(MACHINES[self.machine.get()],
                                                "status line" if self.status.get() else "no status line",
                                                self.options_text())
@@ -508,7 +515,7 @@ class App:
             elif drive == "file":
                 disk = z100disk.check_story(self.story)
             else:
-                disk = z100disk.image(self.story, name, int(drive))
+                disk = z100disk.image(self.story, name, int(drive), [ov])
         except Exception as e:  # DiskError, AsmError, OSError, ValueError
             messagebox.showerror("Packaging failed", str(e))
             return
@@ -519,7 +526,7 @@ class App:
         nec = self.machine.get() == "pc8201"
         ba = z100co.loader_ba(org, nec, len(co) - 6)
         if drive == "split":
-            files = dict(pieces, **{"Z100.CO": co, "Z100.BA": ba})
+            files = dict(pieces, **{"Z100.CO": co, "Z100.BA": ba, "Z100SV.DO": ov})
             first, last = min(pieces), max(pieces)
             disk_name = f"{first} … {last}"
             # pieces of an earlier, longer story with the same prefix go too
@@ -528,6 +535,8 @@ class App:
                      if re.fullmatch(re.escape(prefix) + r"[0-9A-F]{2}\.DO", fn, re.IGNORECASE)]
         else:
             files = {"Z100.CO": co, "Z100.BA": ba, disk_name: disk}
+            if drive == "file":
+                files["Z100SV.DO"] = ov
             stale = []
         existing = sorted(set(fn for fn in files if os.path.exists(os.path.join(out, fn))) | set(stale))
         if len(existing) > 4:
@@ -548,11 +557,12 @@ class App:
         self.say(f"{os.path.basename(self.story_path.get())} -> Z100.CO, Z100.BA, {disk_name}  ({what})")
         self.say(f"  in {out}")
         if drive == "split":
-            self.say(f"  Copy all {len(pieces)} .DO files to the drive (a Backpack Drive's SD "
-                     "card, say), or serve them with tools/tpddemu.py --files.")
+            self.say(f"  Copy all {len(pieces)} story .DO files and Z100SV.DO (SAVE and RESTORE) to "
+                     "the drive (a Backpack Drive's SD card, say), or serve them with "
+                     "tools/tpddemu.py --files.")
         elif drive == "file":
-            self.say(f"  Serve {disk_name} from a TPDD emulator that supports Seek "
-                     "(e.g. tools/tpddemu.py --files).")
+            self.say(f"  Serve {disk_name} and Z100SV.DO (SAVE and RESTORE) from a TPDD emulator "
+                     "that supports Seek (e.g. tools/tpddemu.py --files).")
         else:
             self.say(f"  Serve {disk_name} with a TPDD emulator (tools/tpddemu.py --image, or dl2), "
                      "or write it to a disk.")
