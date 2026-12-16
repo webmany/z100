@@ -45,15 +45,20 @@ import z100pkg  # noqa: E402
 SOURCE = os.path.join(os.path.dirname(HERE), "src", "z100.asm")
 CONFIG = os.path.join(os.path.dirname(HERE), ".config")  # make menuconfig's choices
 DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
-# RAM z100 takes besides the game's dynamic memory: its stack, the Z-machine
-# stack, RAM routines, the screen copy, command history and transcript buffer
-# (3484 bytes with every option on)
-RAM_OVERHEAD = 3500
-# RAM Z100.CO keeps at the top of RAM once started (its size less the startup
-# code the buffers reuse), roughly, and the fewest
-# story pages it will cache
-CO_SIZE = 9700
+# RAM z100 takes besides the game's dynamic memory (src/z100.asm, every
+# option on). REX: RAM routines 528, screen copy 280, command history 200,
+# transcript buffer 250, Z-machine stack 1024 (+9), 8085 stack 200 = 2491.
+RAM_OVERHEAD = 2500
+# Z100.CO: the code it keeps once started (its size, 10285, less the 713
+# bytes of startup code the buffers reuse when started from Z100.BA), then
+# screen copy 280, history 100, transcript buffer 64, Z-machine stack 1024
+# (+9), 8085 stack 200, cache tags and the gap above the RAM files (about
+# 400); and the fewest story pages it will cache. SAVE and RESTORE borrow
+# 10 cache pages while they run (Z100SV.DO), so they need 10 more.
+CO_SIZE = 9600
+CO_OVERHEAD = 2100
 MIN_CACHE = 4 * 256
+SAVE_CACHE = 10 * 256
 
 
 def sentence(message: str) -> str:
@@ -395,14 +400,15 @@ class App:
             self.update_state()
             return
         if self.target.get() == "tpdd":
-            ram = (CO_SIZE + i["dynamic"] + RAM_OVERHEAD + MIN_CACHE + 1023) // 1024
+            ram = (CO_SIZE + i["dynamic"] + CO_OVERHEAD + MIN_CACHE + 1023) // 1024
+            ram_save = (CO_SIZE + i["dynamic"] + CO_OVERHEAD + MIN_CACHE + SAVE_CACHE + 1023) // 1024
             if self.drive.get() == "split":
                 n = (i["tpdd_length"] + z100disk.PIECE - 1) // z100disk.PIECE
                 where = f"{n} 512-byte files (for drives that can't seek)"
             else:
                 where = "a " + DRIVES[self.drive.get()]
-            lines.append(f"Goes on {where}; needs about {ram}K of free RAM to play "
-                         "(more RAM caches more of the story).")
+            lines.append(f"Goes on {where}; needs about {ram}K of free RAM to play, "
+                         f"{ram_save}K to SAVE and RESTORE (more RAM caches more of the story).")
         else:
             ram = (i["dynamic"] + RAM_OVERHEAD + 1023) // 1024
             lines.append(f"Needs {i['blocks']} REX block{'s' if i['blocks'] > 1 else ''} "

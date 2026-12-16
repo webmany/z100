@@ -405,10 +405,10 @@ enter house, take bottle, west; typing included):
 | Story on | Start to first prompt | 7 moves |
 |---|---|---|
 | REX | 11 s | 23 s |
-| TPDD1 story disk | 40 s | 151 s |
-| TPDD2 story disk | 40 s | 156 s |
-| `.Z3` file (file mode) | 36 s | 140 s |
-| 512-byte files (split mode) | 50 s | 211 s |
+| TPDD1 story disk | 34 s | 116 s |
+| TPDD2 story disk | 34 s | 120 s |
+| `.Z3` file (file mode) | 35 s | 119 s |
+| 512-byte files (split mode) | 48 s | 168 s |
 
 The TPDD times come from `tools/tpddemu.py`, which VirtualT receives
 from about 3 times slower than a real drive's 19200 baud, so a real drive
