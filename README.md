@@ -375,7 +375,7 @@ help.
 
 **RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
-other files has room for that and a cache of about 14 pages with Zork I; every other
+other files has room for that and an 11-page cache with Zork I; every other
 page means a disk read (about 0.4 s from the emulator at 19200 baud), so
 more free RAM makes play faster. A 32K PC-8201A has about 600 bytes less
 (its RAM ends at F380h), so a slightly smaller cache. A 16K or 24K

@@ -402,7 +402,11 @@ nfkeys equ 8      ;F1-F8
     endif
 
 ; *********** CONSTANTS ************* ;
-stksize equ 200
+stksize equ 200 ;8085 stack. Play in
+                ; five Infocom games
+                ; peaked at about 100
+                ; bytes (disk reads
+                ; and SAVE included)
 ;Z-machine stack: 1K. Infocom's games
 ; used about 250 bytes at most in z100's
 ; tests (Zork I-III, Hitchhiker's,
@@ -10109,10 +10113,11 @@ tpmsk: db 'The drive has a .Z3 file but',10
     db 'story disk (see README)',0
 
 ;lays out the page cache: a tag per
-; slot under the stack (with 128 bytes
-; to spare: disk reads add the ROM's
-; RS-232 and interrupt code), slots
-; below that down to free space + 128.
+; slot under the stack (stksize bytes:
+; play peaked at about 100, disk reads
+; with the ROM's RS-232 and interrupt
+; code included), slots below that down
+; to free space + 128.
 ; Twice: first with room for cmax tags,
 ; then for the slots that fit, plus one
 csetup:
@@ -10148,7 +10153,7 @@ cslay:
     inx d ;de = -2a
     lhld dynbase
     dad d
-    lxi d,(0 - stksize - 128)
+    lxi d,(0 - stksize)
     dad d
     shld ctags
     mov a,h
