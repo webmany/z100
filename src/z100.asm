@@ -544,7 +544,6 @@ tpmlp:
     ret
 tpmagic: db 'Z100TPDD'
 tpver: db 23h,0 ;TPDD2: version
-tpfdc: db 08h,0 ;TPDD1: FDC mode
 
 ;file mode. tpbuf holds: replies at
 ; +0, the Dir packet at +144 (name at
@@ -9985,7 +9984,9 @@ tpshx:
 
 ;disk errors: in tpread, try again
 ; (from the top, at tpread's stack
-; level); else message, key, menu
+; level), 4 times, then ask whether
+; to keep trying; else message, key,
+; menu
 tpnod:
     lxi h,tpmnod
     jmp tpfl
@@ -9997,7 +9998,39 @@ tpfl:
     jz tperr
     dcr a
     sta tptry
-    jz tperr
+    jnz tpagn
+    ;out of tries: say why and let the
+    ; player fix the drive or cable and
+    ; try again, or end z100
+    ei
+    if fastscreen
+    call vflush ;show the game so far
+    endif
+    call tpputs
+    lxi h,tpmask
+    call tpputs
+    call romchget
+    ori 20h ;lower case
+    cpi 'r'
+    jnz exit
+    mvi a,4
+    sta tptry
+    lhld tpsp
+    sphl
+    lda tptype
+    cpi 1
+    jnz tpagn
+    ;TPDD1: it may have been switched
+    ; off (back in operation mode):
+    ; FDC mode again
+    call tpm1
+    lxi h,5000
+    call sdrain
+    lxi h,tpfdc
+    call spkt
+    lxi h,5000
+    call sdrain
+tpagn:
     lhld tpsp
     sphl
     ;let the drive finish, forget the
@@ -10031,6 +10064,12 @@ tperr:
     jz tperr2
     lxi h,tpmsk
 tperr2:
+    call tpputs
+    call romchget
+    jmp exit
+;prints a new line, then the text at
+; hl (zero-terminated; 10 = new line)
+tpputs:
     push h
     mvi a,13
     call lcd
@@ -10040,7 +10079,7 @@ tperr2:
 tperlp:
     mov a,m
     ora a
-    jz tperw
+    rz
     cpi 10
     cz tpcr
     call lcd
@@ -10051,9 +10090,8 @@ tpcr:
     call lcd
     mvi a,10
     ret
-tperw:
-    call romchget
-    jmp exit
+tpmask: db 'R: try again, other key: quit',0
+tpfdc: db 08h,0 ;TPDD1: FDC mode
 tpmnod: db 'No answer from the disk drive',0
 tpmerr: db 'Disk read error',0
 tpmnot: db 'Not a z100 story disk',0

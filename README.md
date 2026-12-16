@@ -300,13 +300,13 @@ Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
 
 ```basic
-CLEAR 0,50912: LOADM "Z100": KILL "Z100.CO": CALL 50912
+CLEAR 0,50816: LOADM "Z100": KILL "Z100.CO": CALL 50816
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,50624: BLOAD "Z100": KILL "Z100.CO": EXEC 50624
+CLEAR 0,50528: BLOAD "Z100": KILL "Z100.CO": EXEC 50528
 ```
 
 `KILL` removes the file's copy so it doesn't take RAM twice: on a 32K
@@ -364,6 +364,14 @@ story.
 The emulator never writes to an image, so the game's saves and transcripts
 go in RAM as usual; on a real story disk, don't save other files to it. To
 change games, serve another image (or change floppies).
+
+**Disk errors during play.** z100 tries a failed read 4 times. If the
+drive still doesn't answer, it shows the error and `R: try again, other
+key: quit`: fix the cable or switch the drive back on, press R, and the
+game carries on where it was (a TPDD1 is put back in FDC mode first). Any
+other key ends z100 as before. In file mode the drive has to have kept the
+`.Z3` file open: if `tools/tpddemu.py` was restarted, trying again doesn't
+help.
 
 **RAM.** z100 takes 11K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
