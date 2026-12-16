@@ -230,6 +230,57 @@ MACHINES = {
     # FA30h + 40 * ((FEAEh + r - 1) & 15).
     "t200": Machine(0xFA30, 0xFD1E, 0xD8, "", rows=16, top=0xFEAE),
 }
+
+
+def _lsappinfo(*args: str) -> str:
+    try:
+        return subprocess.run(["lsappinfo", *args], capture_output=True, text=True,
+                              timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _front_app() -> tuple[str, str] | None:
+    """(name, bundle id) of the frontmost macOS app, or None."""
+    asn = _lsappinfo("front").strip()
+    if not asn:
+        return None
+    info = _lsappinfo("info", "-only", "name", asn) + _lsappinfo("info", "-only", "bundleid", asn)
+    name = re.search(r'"LSDisplayName"="([^"]*)"', info)
+    bundle = re.search(r'"CFBundleIdentifier"="([^"]*)"', info)
+    if not (name and bundle) or name.group(1).lower().startswith("virtualt"):
+        return None
+    return name.group(1), bundle.group(1)
+
+
+def _give_back_focus(front: tuple[str, str], wait: float = 5.0) -> None:
+    """Make `front` (from _front_app) the active app again.
+
+    VirtualT.app's launcher script makes the app frontmost with AppleScript,
+    and it has to: without being activated, FLTK never finishes starting and
+    the socket never opens. While VirtualT has keyboard focus, whatever the
+    person at the Mac types goes to the emulated Model 100, and a key that
+    goes down there but comes up after focus moves stays held in VirtualT
+    for the rest of the run: auto-repeat ("gggg..." on the command line) or
+    a held key that leaves the test waiting for a prompt. So hand focus back
+    as soon as the socket is up (the launcher's last "frontmost" can come a
+    moment later, hence the loop)."""
+    name, bundle = front
+    deadline = time.monotonic() + wait
+    steady = 0
+    while time.monotonic() < deadline and steady < 3:
+        now = _lsappinfo("info", "-only", "name", _lsappinfo("front").strip())
+        if "virtualt" in now.lower():
+            steady = 0
+            try:
+                subprocess.run(["open", "-b", bundle], capture_output=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                return
+        else:
+            steady += 1
+        time.sleep(0.25)
+
+
 _LCD_EVENT = re.compile(r"\((\d+),\s*(\d+)\),(.*)", re.S)
 
 
@@ -311,6 +362,8 @@ class VirtualT:
             # an X11 window (XWayland under Wayland) can be captured by id
             # for screenshots (xdotool + ImageMagick import)
             env.setdefault("FLTK_BACKEND", "x11")
+        # macOS: the app takes keyboard focus as it starts (see _give_back_focus)
+        front = _front_app() if MACOS else None
         try:
             self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL, cwd=cwd,
@@ -321,6 +374,8 @@ class VirtualT:
         while True:
             try:
                 self.connect()
+                if front:
+                    _give_back_focus(front)
                 if self.model == "pc8201":
                     self._pc8201_restart()
                 return self
