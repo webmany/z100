@@ -380,7 +380,19 @@ class TPDD:
             if self._stop:  # stop() closes the port once this thread ends
                 return
             self._write(b[i:i + 1])
+            self._pause()
+
+    def _pause(self) -> None:
+        """Wait self.gap seconds after a byte."""
+        if not WINDOWS:
             time.sleep(self.gap)
+            return
+        # Windows' time.sleep can't wait less than about 1.2 ms and often
+        # waits longer, which made each byte take 1.5-1.9 ms instead of about
+        # 1: wait on the clock instead, giving the CPU up between looks
+        end = time.perf_counter() + self.gap
+        while time.perf_counter() < end:
+            time.sleep(0)
 
     def _run(self) -> None:
         while not self._stop:

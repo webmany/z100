@@ -164,7 +164,9 @@ It runs on macOS, Linux and Windows. Windows has no pseudo-terminals, so
 there `--port` is always given: a COM port (`COM3`) for a real machine, or
 for VirtualT one end of a [com0com](https://com0com.sourceforge.net/) pair
 of linked virtual ports, with the other end as VirtualT's "Other Host
-Port" (`--port COM20`, VirtualT on `COM21`).
+Port" (`--port COM20`, VirtualT on `COM21`). Windows can't sleep for as
+little as 1 ms, so there the emulator times the gap on the clock instead,
+which keeps a CPU core busy while it sends.
 
 ### tpddemu_gui.py: the emulator window
 
