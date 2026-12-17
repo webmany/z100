@@ -288,6 +288,23 @@ class VTError(RuntimeError):
     pass
 
 
+def new_rows(prev: list[str], cur: list[str]) -> list[int]:
+    """Indexes of the rows of cur that weren't on screen in prev, allowing
+    for a scroll: the scroll is the one that lines up the most non-blank
+    rows of prev with cur (the smallest one on a tie)."""
+    n = len(cur)
+    best_k, best = 0, 0
+    for k in range(1, n):
+        score = sum(1 for i in range(n - k) if cur[i] and cur[i] == prev[i + k])
+        if score > best:
+            best_k, best = k, score
+    if best_k:
+        same = sum(1 for i in range(n) if cur[i] and cur[i] == prev[i])
+        if same >= best:
+            best_k = 0
+    return [i for i in range(n) if cur[i] and (i + best_k >= n or cur[i] != prev[i + best_k])]
+
+
 @dataclass
 class Screen:
     """8x40 text screen rebuilt from lcdwrite events, plus a raw transcript."""
@@ -296,6 +313,7 @@ class Screen:
     rows: list[list[str]] = field(default_factory=list)
     writes: list[tuple[int, int, str]] = field(default_factory=list)
     history: list[str] = field(default_factory=list)  # row texts in the order they appeared
+    fixed: int = 0  # rows at the bottom that don't scroll (a status line)
 
     def __post_init__(self) -> None:
         if not self.rows:
@@ -637,11 +655,25 @@ class VirtualT:
         return rows
 
     def snapshot_screen(self) -> list[str]:
-        """Read FE00 and record any new rows in screen.history; returns the rows."""
+        """Read FE00 and record any new rows in screen.history; returns the rows.
+
+        A row is new unless it was on screen at the last snapshot. The text
+        may have scrolled up since then, so the old rows are lined up with
+        the new ones first. (Looking for the row in recent history instead
+        lost a line repeated soon after, such as RESTORE's "Ok." after
+        SAVE's.) The screen.fixed rows at the bottom don't scroll and are
+        compared in place.
+        """
         rows = self.screen_ram()
-        for line in rows:
-            if line and line not in self.screen.history[-self.machine.rows * 2:]:
-                self.screen.history.append(line)
+        prev = self.screen.lines()
+        if len(prev) != len(rows):
+            prev = [""] * len(rows)
+        n = len(rows) - self.screen.fixed
+        new = new_rows(prev[:n], rows[:n]) + [i for i in range(n, len(rows)) if rows[i] != prev[i]]
+        for i in new:
+            if rows[i]:
+                self.screen.history.append(rows[i])
+        self.screen.nrows = len(rows)
         self.screen.rows = [list(r.ljust(LCD_COLS)) for r in rows]
         return rows
 
@@ -670,9 +702,14 @@ class VirtualT:
         while time.monotonic() < deadline:
             self.snapshot_screen()
             if predicate():
+                # predicate reads the screen again: record what it saw (a
+                # command's echo, say, before Enter scrolls it away)
+                self.snapshot_screen()
                 return True
             self.pump(0.25)
-        return predicate()
+        ok = predicate()
+        self.snapshot_screen()
+        return ok
 
 
 _SPECIAL_KEYS = set(

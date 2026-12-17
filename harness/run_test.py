@@ -303,6 +303,7 @@ class Runner:
         if spec.get("speed"):
             vt.cmd(f"speed {spec['speed']}")   # "max", "2.4" or "friendly"
         vt.screen.__init__()  # fresh screen model for this test
+        vt.screen.fixed = 1 if spec.get("status_line") else 0
         # lcd_mon events don't model scrolling, so the transcript is built from
         # FE00 snapshots (wait_for) instead.
         if spec.get("rex"):
