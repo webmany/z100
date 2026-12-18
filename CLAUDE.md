@@ -23,7 +23,6 @@ make stories             # build/stories/far_side.z3, the self-test story
 make package             # the self-test story as REX blocks, build/rex/FARSD?.bx
 make GAME=story.z3 NAME=ZORK1 game            # any v3 story -> build/rex/ZORK1?.bx
 make GAME=story.z3 NAME=ZORK1 DRIVE=1 disk    # TPDD1 disk image (DRIVE=2: TPDD2) -> build/disks/
-make GAME=story.z3 NAME=ZORK1 split           # 512-byte files for split mode
 make clean
 ```
 
@@ -48,9 +47,9 @@ in the emulation folder. The harness supports macOS and Linux.
 
 ```bash
 make test                # self test (direct and from REX Manager) + BASIC smoke test
-make test-tpdd           # self test from an emulated TPDD2 disk, a .Z3 file and split files
+make test-tpdd           # self test from an emulated TPDD2 disk and a .Z3 file
 make ZORK1=/path/zork1.dat test-zork1         # Zork I r88 opening moves, from REX
-make ZORK1=/path/zork1.dat test-zork1-tpdd    # Zork I: TPDD1, TPDD2, file, split
+make ZORK1=/path/zork1.dat test-zork1-tpdd    # Zork I: TPDD1, TPDD2, file
 make HITCH=/path/HITCHHIK.DAT test-hitch      # also ZORK2= test-zork2, ZORK3= test-zork3,
                                               # LGOP=/path/LEATHER.DAT test-lgop
 make STATUS=0 test       # against the build without the status line
@@ -71,6 +70,6 @@ The game tests need the user's own copies.
   binaries: `make all`, `make co` and `MODEL=8201 co`, plus a build with
   every option off.
 - For a change to a packager, compare its output for the same stories
-  before and after (REX blocks, `.pdd1`/`.pdd2` images, split files).
+  before and after (REX blocks, `.pdd1`/`.pdd2` images).
 - Then run `make test` and `make test-tpdd`, plus the game tests when story
   files are at hand.

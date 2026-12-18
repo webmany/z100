@@ -17,7 +17,7 @@ blocks, or onto a TPDD story disk with Z100.CO (the no-REX version).
 Pick the story file, REX or TPDD, the machine, the REX version or TPDD
 drive, and an output folder; the window shows what the story needs (blocks
 or disk, free RAM) and writes NAME0.bx ... for REX, or Z100.CO and
-NAME.pdd1 / NAME.pdd2 / NAME.Z3 or 512-byte NAMEnn.DO files for a TPDD
+NAME.pdd1 / NAME.pdd2 / NAME.Z3 for a TPDD
 (Model 100 / 102 or PC-8201A). Next to src/z100.asm it assembles the
 matching interpreter itself (no make needed), with the build options of
 make menuconfig (the fast screen and the other features, the debug checks),
@@ -49,13 +49,13 @@ DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
 # option on). REX: RAM routines 528, screen copy 280, command history 200,
 # transcript buffer 250, Z-machine stack 1024 (+9), 8085 stack 200 = 2491.
 RAM_OVERHEAD = 2500
-# Z100.CO: the code it keeps once started (its size, 10285, less the 713
+# Z100.CO: the code it keeps once started (its size, 9936, less the 471
 # bytes of startup code the buffers reuse when started from Z100.BA), then
 # screen copy 280, history 100, transcript buffer 64, Z-machine stack 1024
 # (+9), 8085 stack 200, cache tags and the gap above the RAM files (about
 # 400); and the fewest story pages it will cache. SAVE and RESTORE borrow
 # 10 cache pages while they run (Z100SV.DO), so they need 10 more.
-CO_SIZE = 9600
+CO_SIZE = 9500
 CO_OVERHEAD = 2100
 MIN_CACHE = 4 * 256
 SAVE_CACHE = 10 * 256
@@ -91,7 +91,7 @@ def story_info(data: bytes) -> dict:
     except z100pkg.PkgError as e:
         info["rex_error"] = sentence(str(e))
     try:
-        info["tpdd_length"] = length = len(z100disk.check_story(data))
+        length = len(z100disk.check_story(data))
         if length > z100disk.capacity(1):
             info["tpdd1_error"] = (f"It's too big for a TPDD1 story disk (at most {z100disk.capacity(1):,} "
                                    "bytes): use a TPDD2 disk or a .Z3 file.")
@@ -106,8 +106,7 @@ def default_name(path: str) -> str:
 
 
 MACHINES = {"m100": "Model 100/102", "t200": "Tandy 200", "pc8201": "PC-8201A"}
-DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file",
-          "split": "512-byte files"}
+DRIVES = {"1": "TPDD1 story disk", "2": "TPDD2 story disk", "file": ".Z3 file"}
 
 
 from rexflash import NAMDIR  # noqa: E402  where each REX version keeps its directory
@@ -402,11 +401,7 @@ class App:
         if self.target.get() == "tpdd":
             ram = (CO_SIZE + i["dynamic"] + CO_OVERHEAD + MIN_CACHE + 1023) // 1024
             ram_save = (CO_SIZE + i["dynamic"] + CO_OVERHEAD + MIN_CACHE + SAVE_CACHE + 1023) // 1024
-            if self.drive.get() == "split":
-                n = (i["tpdd_length"] + z100disk.PIECE - 1) // z100disk.PIECE
-                where = f"{n} 512-byte files (for drives that can't seek)"
-            else:
-                where = "a " + DRIVES[self.drive.get()]
+            where = "a " + DRIVES[self.drive.get()]
             lines.append(f"Goes on {where}; needs about {ram}K of free RAM to play, "
                          f"{ram_save}K to SAVE and RESTORE (more RAM caches more of the story).")
         else:
@@ -494,7 +489,7 @@ class App:
 
     def package_tpdd(self, name: str, out: str):
         drive = self.drive.get()
-        disk_name = {"file": f"{name}.Z3", "split": None}.get(drive, f"{name}.pdd{drive}")
+        disk_name = f"{name}.Z3" if drive == "file" else f"{name}.pdd{drive}"
         try:
             if self.interp_path.get():
                 with open(self.interp_path.get(), "rb") as fh:
@@ -516,9 +511,7 @@ class App:
                 what = "{}, TPDD, {}{}".format(MACHINES[self.machine.get()],
                                                "status line" if self.status.get() else "no status line",
                                                self.options_text())
-            if drive == "split":
-                pieces = z100disk.split(self.story, name)
-            elif drive == "file":
+            if drive == "file":
                 disk = z100disk.check_story(self.story)
             else:
                 disk = z100disk.image(self.story, name, int(drive), [ov])
@@ -531,29 +524,15 @@ class App:
         import z100co
         nec = self.machine.get() == "pc8201"
         ba = z100co.loader_ba(org, nec, len(co) - 6)
-        if drive == "split":
-            files = dict(pieces, **{"Z100.CO": co, "Z100.BA": ba, "Z100SV.DO": ov})
-            first, last = min(pieces), max(pieces)
-            disk_name = f"{first} … {last}"
-            # pieces of an earlier, longer story with the same prefix go too
-            prefix = first[:-5]
-            stale = [fn for fn in (os.listdir(out) if os.path.isdir(out) else [])
-                     if re.fullmatch(re.escape(prefix) + r"[0-9A-F]{2}\.DO", fn, re.IGNORECASE)]
-        else:
-            files = {"Z100.CO": co, "Z100.BA": ba, disk_name: disk}
-            if drive == "file":
-                files["Z100SV.DO"] = ov
-            stale = []
-        existing = sorted(set(fn for fn in files if os.path.exists(os.path.join(out, fn))) | set(stale))
-        if len(existing) > 4:
-            existing = existing[:3] + [f"and {len(existing) - 3} more"]
+        files = {"Z100.CO": co, "Z100.BA": ba, disk_name: disk}
+        if drive == "file":
+            files["Z100SV.DO"] = ov
+        existing = sorted(fn for fn in files if os.path.exists(os.path.join(out, fn)))
         if existing and not messagebox.askyesno(
                 "Replace files?", f"{', '.join(existing)} already in {out}.\nReplace them?"):
             return
         try:
             os.makedirs(out, exist_ok=True)
-            for fn in stale:
-                os.remove(os.path.join(out, fn))
             for fn, data in files.items():
                 with open(os.path.join(out, fn), "wb") as fh:
                     fh.write(data)
@@ -562,11 +541,7 @@ class App:
             return
         self.say(f"{os.path.basename(self.story_path.get())} -> Z100.CO, Z100.BA, {disk_name}  ({what})")
         self.say(f"  in {out}")
-        if drive == "split":
-            self.say(f"  Copy all {len(pieces)} story .DO files and Z100SV.DO (SAVE and RESTORE) to "
-                     "the drive (a Backpack Drive's SD card, say), or serve them with "
-                     "tools/tpddemu.py --files.")
-        elif drive == "file":
+        if drive == "file":
             self.say(f"  Serve {disk_name} and Z100SV.DO (SAVE and RESTORE) from a TPDD emulator "
                      "that supports Seek (e.g. tools/tpddemu.py --files).")
         else:

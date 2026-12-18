@@ -104,7 +104,7 @@ def label(var: str, value: str) -> str:
 
 def build_hint(cfg: dict[str, str]) -> str:
     if cfg["TARGET"] == "tpdd":
-        return "make build  (Z100.CO; then make GAME=story.z3 NAME=ZORK1 disk, or split)"
+        return "make build  (then a .Z3 file, or make GAME=... NAME=... disk)"
     return "make build  (then make GAME=story.z3 NAME=ZORK1 game)"
 
 

@@ -39,7 +39,7 @@ interpreters call `.z3` or `.zip`, so no conversion is needed.
 
 ### The easy way: the packager window
 
-![The z100 story packager window after packaging ZORK1.DAT for a Model 100 as 512-byte files: the story's version, release, serial and size, 166 pieces, about 28K of free RAM needed, and Z100.CO and ZORK00.DO to ZORKA5.DO written, with the LOADM and CALL line that starts z100](docs/z100pkg_gui.png)
+![The z100 story packager window after packaging ZORK1.DAT for a Model 100 as a .Z3 file for a TPDD drive: the story's version, release, serial and size, about 24K of free RAM needed to play and 27K to SAVE and RESTORE, and Z100.CO, Z100.BA and ZORK1.Z3 written, with the LOADM and CALL line that starts z100](docs/z100pkg_gui.png)
 
 `tools/z100pkg_gui.py` does the checking and packaging (steps 1 and 2 under
 "From the command line") in one window, with no
@@ -76,11 +76,10 @@ files open with Python.)
    before replacing them and removes leftover extra blocks.
 
 For a TPDD, the machine is the Model 100 / Tandy 102 or the PC-8201A, and
-**TPDD** picks a TPDD1 story disk, a TPDD2 story disk, a plain `.Z3` file
-for a TPDD emulator that can seek, or 512-byte files for a drive that only
-serves files (such as the Backpack Drive). **Package** writes `Z100.CO`
-and `NAME.pdd1`, `NAME.pdd2`, `NAME.Z3` or `NAME00.DO`, `NAME01.DO`, …,
-and shows the BASIC line that starts z100. **Or
+**TPDD** picks a TPDD1 story disk, a TPDD2 story disk, or a plain `.Z3`
+file for a TPDD emulator that can seek. **Package** writes `Z100.CO` and
+`NAME.pdd1`, `NAME.pdd2` or `NAME.Z3`, and shows the BASIC line that
+starts z100. **Or
 use file** takes a ready-made `Z100.CO` here.
 
 Then load the blocks into REX: see [Loading and starting the
@@ -261,22 +260,7 @@ or use the [packager window](#the-easy-way-the-packager-window) with
    `NAME.Z3` on the drive is the story, read with the TPDD Seek command.
    Real TPDDs don't have Seek, but TPDD emulators on a PC often do. z100
    checks that Seek really works before using it.
-2. **The story split into 512-byte files** (split mode), for drives that
-   serve files but can't seek or read sectors, such as the Backpack Drive
-   (an SD card TPDD2). `tools/z100disk.py STORY --name ZORK1 --split DIR`
-   (or `make GAME=... NAME=ZORK1 split`) writes `ZORK00.DO`, `ZORK01.DO`, …
-   up to `ZORKA5.DO` for Zork I's 83K: the first 4 characters of the name,
-   then the piece number in hex. Copy them all to the drive (with
-   `Z100SV.DO`, below). z100 reads a
-   page by opening its piece and reading forward to it, and keeps the
-   piece open, so reading on from there costs nothing extra. It's slower
-   than the other ways on pages scattered across the story (in tests with
-   an emulated drive, Zork I spent about half again as long waiting on the
-   drive as from a TPDD1 story disk), but needs only the drive's basic file
-   commands. The files are `.DO` so that a
-   Backpack in its usual mode (MT, which shows only `.BA`, `.DO` and `.CO`
-   files) lists them.
-3. **A z100 story disk** made by `tools/z100disk.py` (or `make disk`). A
+2. **A z100 story disk** made by `tools/z100disk.py` (or `make disk`). A
    TPDD1 file can't be longer than 64K, so the story goes on its own disk in
    z100's layout, read by sector: TPDD1 FDC-mode reads of 256-byte logical
    sectors, or TPDD2 sector-cache reads. The disk holds just the one story
@@ -293,8 +277,8 @@ a save file or transcript needs room, the cache gives it pages.
 their code is a separate file, `Z100SV.DO`, which z100 reads from the drive
 into 10 of the cache's pages while a SAVE or RESTORE runs (about 4 s from
 `tools/tpddemu.py`), then gives the pages back to the cache. `make co` and
-the packager window write it next to `Z100.CO`. In file and split modes,
-copy `Z100SV.DO` to the drive with the story. A story disk has it built in
+the packager window write it next to `Z100.CO`. In file mode, copy
+`Z100SV.DO` to the drive with the story. A story disk has it built in
 (`make disk` puts on the copies for the Model 100 and the PC-8201A that
 `make co` has built), so remake the disk when you rebuild `Z100.CO`. Each
 build has its own `Z100SV.DO`: with a missing or old one, SAVE and RESTORE
@@ -314,13 +298,13 @@ Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
 
 ```basic
-CLEAR 0,52672: LOADM "Z100": KILL "Z100.CO": CALL 52672
+CLEAR 0,53024: LOADM "Z100": KILL "Z100.CO": CALL 53024
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,52368: BLOAD "Z100": KILL "Z100.CO": EXEC 52368
+CLEAR 0,52720: BLOAD "Z100": KILL "Z100.CO": EXEC 52720
 ```
 
 `KILL` removes the file's copy so it doesn't take RAM twice: on a 32K
@@ -328,7 +312,7 @@ machine, z100 can't start straight from `Z100.CO` in the menu, because the
 file and the loaded code together leave too little RAM for the game. Next
 time, copy `Z100.CO` in again and pick `Z100.BA` (a second `CALL` says
 "Load Z100.CO again to play": z100 lets its buffers use the RAM of the
-code that only runs at start, which gives the story cache about 710 more
+code that only runs at start, which gives the story cache about 470 more
 bytes). The address changes when z100 does, so use the one `make co`
 prints.
 
@@ -340,8 +324,7 @@ at each start from what's on the drive: in file mode the first `.Z3` file
 in the drive's directory (`tools/tpddemu.py` lists files alphabetically,
 so `HITCH.Z3` comes before `ZORK1.Z3`). The simplest is one `.Z3` on the
 drive at a time; swap it to play another game. A story disk holds one
-story, so change disks; split-mode pieces of two games need different
-4-character prefixes, and z100 plays the first it finds.
+story, so change disks.
 
 **Using a story disk (`.pdd1` / `.pdd2`).** A story disk image is a whole
 TPDD floppy in one file, holding one game in z100's layout. Use one when
@@ -369,8 +352,7 @@ machines), a TPDD2 disk any version 3 story.
    python3 tools/tpddemu.py --image ZORK1.pdd1 --files ~/z100 --port /dev/cu.usbserial-XXXX --gap 1
    ```
 
-   Keep `.Z3` files and split-mode pieces out of that folder: z100 looks
-   for those first. The dl2 emulator serves these images too. For a real
+   Keep `.Z3` files out of that folder: z100 looks for one first. The dl2 emulator serves these images too. For a real
    drive, the image has to be written to a floppy with a tool that writes
    TPDD disk images.
 3. Load `Z100.CO` and `Z100.BA` and pick `Z100.BA` in the menu, as above.
@@ -411,7 +393,6 @@ VirtualT's speed checked against a timed loop: older VirtualT builds run
 | TPDD1 story disk | 30 s | 113 s |
 | TPDD2 story disk | 32 s | 124 s |
 | `.Z3` file (file mode) | 31 s | 118 s |
-| 512-byte files (split mode) | 41 s | 162 s |
 
 The TPDD times come from `tools/tpddemu.py`, which VirtualT receives
 from about 3 times slower than a real drive's 19200 baud, so a real drive

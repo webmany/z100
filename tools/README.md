@@ -11,7 +11,7 @@ need Tk. Run them from the top of the repository, as below. On Windows, use
 |---|---|
 | [`z100pkg_gui.py`](#z100pkg_guipy-the-packager-window) | Window: package a game for REX or a TPDD, with no `make` needed |
 | [`z100pkg.py`](#z100pkgpy-story-to-rex-blocks) | Story → REX blocks (`NAME0.BX` …) |
-| [`z100disk.py`](#z100diskpy-story-to-tpdd-files) | Story → TPDD story disk image, or 512-byte split files |
+| [`z100disk.py`](#z100diskpy-story-to-tpdd-story-disk) | Story → TPDD story disk image |
 | [`z100co.py`](#z100copy-build-z100co) | Builds `Z100.CO` and `Z100.BA`, the TPDD version |
 | [`asm85.py`](#asm85py-the-8085-assembler) | 8080/8085 assembler that builds `src/z100.asm` |
 | [`menuconfig.py`](#menuconfigpy-build-options) | Text menu for the build options (`make menuconfig`) |
@@ -30,16 +30,20 @@ python3 tools/z100pkg_gui.py
 
 Choose an Infocom `.DAT` (or `.z3`) story, then whether it goes on REX or a
 TPDD drive, the machine, the REX version (v4.8 and older, v4.9+, or REX#)
-or the TPDD story format, whether to have the status line, and the other
-build options (fast screen, direct LCD drawing, command keys, transcript,
-debug checks). It starts from the options in `.config` (`make menuconfig`)
-and builds what `make` would build with them. The window
-checks the story first: its version (z100 runs version 3 only), how many REX
-blocks it needs, and about how much free RAM it wants. Then it writes the
-files. When `src/z100.asm` is in its usual place, the window assembles the
-matching interpreter itself. Otherwise, under **Or use file**, choose an
-assembled interpreter (`.bin` for REX, `Z100.CO` for a TPDD). The main
-README's "The easy way: the packager window" has a screenshot and more.
+or how the story goes on the drive (a TPDD1 story disk, a TPDD2 story disk,
+or a `.Z3` file for an emulator that can seek), whether to have the status
+line, and the other build options (fast screen, direct LCD drawing, command
+keys, transcript, debug checks). It starts from the options in `.config`
+(`make menuconfig`) and builds what `make` would build with them. The
+window checks the story first: its version (z100 runs version 3 only), how
+many REX blocks it needs or whether it fits a TPDD1 disk, and about how
+much free RAM it wants (for a TPDD, also how much SAVE and RESTORE need).
+Then it writes the files: the REX blocks, or `Z100.CO`, `Z100.BA` and the
+disk image or `.Z3` file (with `Z100SV.DO` beside a `.Z3`). When
+`src/z100.asm` is in its usual place, the window assembles the matching
+interpreter itself. Otherwise, under **Or use file**, choose an assembled
+interpreter (`.bin` for REX, `Z100.CO` for a TPDD). The main README's "The
+easy way: the packager window" has a screenshot and more.
 
 ### z100pkg.py: story to REX blocks
 
@@ -55,12 +59,11 @@ interpreter for your machine and REX version (`make` builds them in
 shows (default: the story's file name). It's a Python port of v0.1's
 `z100pkg.c` and writes the same bytes.
 
-### z100disk.py: story to TPDD files
+### z100disk.py: story to TPDD story disk
 
 ```bash
 python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --drive 1 -o ZORK1.pdd1   # TPDD1 story disk
 python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --drive 2 -o ZORK1.pdd2   # TPDD2 story disk
-python3 tools/z100disk.py ZORK1.DAT --name ZORK1 --split OUTDIR            # 512-byte files
 ```
 
 These are for `Z100.CO`, the TPDD version. A story disk image holds one
@@ -71,11 +74,8 @@ story in z100's own layout, read by sector, in the dl2 emulator's
 Remake the disk whenever you rebuild `Z100.CO`, or SAVE and RESTORE say
 there's no code for it. A TPDD1 disk holds stories up to 97,024 bytes with
 both machines' copies (99,584 with one), and a TPDD2 disk holds any
-version 3 story. `--split` instead writes
-`ZORK00.DO`, `ZORK01.DO`, … for drives that serve files but can't seek or
-read sectors, such as the Backpack Drive; copy `Z100SV.DO` to the drive
-with them. For an emulator that can seek (`tpddemu.py`, for one), no tool
-is needed: copy the story to the drive as `NAME.Z3`, and `Z100SV.DO`.
+version 3 story. For an emulator that can seek (`tpddemu.py`, for one), no
+tool is needed: copy the story to the drive as `NAME.Z3`, and `Z100SV.DO`.
 
 ## Building z100
 
@@ -86,15 +86,16 @@ python3 tools/z100co.py src/z100.asm -o build/Z100.CO               # Model 100 
 python3 tools/z100co.py src/z100.asm -o build/pc8201/Z100.CO -D pc8201=1  # NEC PC-8201A
 ```
 
-This assembles z100 with `tpdd=1` so that its code ends just below
-MAXRAM. It writes `Z100.CO`, plus two files next to it: `Z100.BA`, a short
-BASIC loader made for that build, and `Z100SV.DO`, the SAVE and RESTORE
-code, which z100 reads from the drive only while one of them runs (it's
-assembled twice, at two page addresses, to list the bytes z100 relocates
-when it loads it; a build id stops z100 running one from another build). Pick `Z100.BA` in the menu to start z100.
-The tool prints the load address and the `CLEAR … CALL` line, for starting
-it by hand. `make co` runs it. `-D` takes the same build options as
-`asm85.py`, such as `-D statusline=0`.
+This assembles z100 with `tpdd=1` so that its code ends just below MAXRAM.
+It writes `Z100.CO`, plus two files next to it: `Z100.BA`, a short BASIC
+loader made for that build, and `Z100SV.DO`, the SAVE and RESTORE code,
+which z100 reads from the drive only while one of them runs (it's assembled
+twice, at two page addresses, to list the bytes z100 relocates when it
+loads it; a build id stops z100 running one from another build). Pick
+`Z100.BA` in the menu to start z100. The tool prints the size, the load
+address and the `CLEAR … CALL` line, for starting it by hand. `make co`
+runs it. `-D` takes the same build options as `asm85.py`, such as
+`-D statusline=0`.
 
 ### asm85.py: the 8085 assembler
 
@@ -148,6 +149,11 @@ on a null-modem cable; on Linux, `/dev/ttyUSB0` for example), or VirtualT
 on a pseudo-terminal: `--link` makes a fixed path for VirtualT's "Other
 Host Port". It answers TS-DOS, REX Manager and `Z100.CO`: directory, open,
 read, Seek, and TPDD1 FDC-mode and TPDD2 sector reads.
+
+The drive lists the folder's files alphabetically, and TS-DOS shows only
+the first 20, so a file further down can't be loaded from TS-DOS. Keep the
+folder small, or keep the files to load (`Z100.CO`, `Z100.BA`) among the
+first 20.
 
 Without `--write` the folder is read only: the drive answers saves,
 deletes and renames as a write-protected disk would. With `--write` the

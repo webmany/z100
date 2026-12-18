@@ -475,7 +475,6 @@ tpinit:
     sta tpnosk
     sta tptry
     sta tpovl
-    sta tpslen  ;no split story seen
     lxi h,rsmode ;19200 baud, 8N1
     if pc8201
     lxi b,00ffh ;RTS, DTR on; 8 bits
@@ -494,9 +493,6 @@ tpinit:
     call sdrain
     ;a .Z3 file on a drive that seeks
     call tpfile
-    rnc
-    ;a story split into 512-byte files
-    call tpsplit
     rnc
     ;a TPDD2 answers a version request
     lxi h,tpver
@@ -620,12 +616,6 @@ tpflp:
 tpfnx:
     pop h
     jz tpffnd
-    ;not a .Z3: maybe split mode's piece
-    ; 00 (the first one seen), so that
-    ; tpsplit needn't list them again
-    lda tpslen
-    ora a
-    cz tpsnm
     mvi c,2
     jmp tpflp
 tpffnd:
@@ -743,157 +733,6 @@ tpdir:
     call spkt
     lhld tpbuf
     jmp rpkt
-
-;split mode (tptype 4): the story in
-; 512-byte pieces, plain files any TPDD
-; file server has (no Seek, no sectors):
-; PPPP00.DO, PPPP01.DO, ... with a 1-4
-; char prefix and the piece number in
-; hex (tools/z100disk.py --split). A
-; piece is read from its start, so the
-; open piece and position are kept and
-; reading on from there is cheap.
-;finds piece 00 (tpfile's walk may
-; have; tpbuf as in tpfile), checks it
-; starts a version 3 story
-;outpar: carry set if there's none
-tpsplit:
-    lda tpslen
-    ora a
-    jnz tpsfd
-    lhld tpbuf
-    lxi d,146
-    dad d
-    mvi b,24
-tpsbl:
-    mvi m,' '
-    inx h
-    dcr b
-    jnz tpsbl
-    mvi c,1
-tpslp:
-    call tpdir
-    lhld tpbuf
-    mov a,m
-    cpi 11h
-    jnz tpsno ;error reply: no files
-    inx h
-    inx h
-    mov a,m
-    cpi '!'
-    jc tpsno  ;blank: end of the list
-    call tpsnm
-    mvi c,2
-    jnz tpslp
-tpsfd:
-    ;game name: the prefix, spaces after
-    lxi h,tpname
-    mvi b,5
-tpsns:
-    mvi m,' '
-    inx h
-    dcr b
-    jnz tpsns
-    lda tpslen
-    mov c,a
-    mvi b,0
-    lxi h,tpspre
-    lxi d,tpname
-    call memcopy
-    mvi a,4
-    sta tptype
-    mvi a,0ffh
-    sta tpcur
-    ;story bytes 0-127 to tpbuf+256
-    lhld tpbuf
-    inr h
-    xchg
-    lxi b,0
-    call tpsto
-    push d
-    call tpf128
-    pop h
-    mov a,m
-    cpi 3 ;version 3
-    jnz tpsbad
-    lxi h,tppos
-    inr m
-    lxi h,512 ;story pages: the most
-    shld tpnpg
-    xra a
-    sta tpnosk
-    ei
-    ret
-tpsbad:
-    call tpfcls
-tpsno:
-    ei
-    xra a
-    sta tptype
-    stc
-    ret
-
-;z if hl -> a Dir name "PPPP00.DO"
-; (stem of 3-6 chars ending in 00);
-; then keeps the prefix in tpspre and
-; tpslen
-;PRESERVES hl
-tpsnm:
-    push h
-    lxi d,6
-    dad d
-    mov a,m
-    cpi '.'
-    jnz tpsnx
-    inx h
-    mov a,m
-    ani 0dfh
-    cpi 'D'
-    jnz tpsnx
-    inx h
-    mov a,m
-    ani 0dfh
-    cpi 'O'
-    jnz tpsnx
-    ;the stem's last char: 6 chars less
-    ; trailing spaces
-    pop h
-    push h
-    lxi d,5
-    dad d
-    mvi b,6
-tpsnl:
-    mov a,m
-    cpi ' '
-    jnz tpsnd
-    dcx h
-    dcr b
-    jnz tpsnl
-tpsnd:
-    cpi '0'
-    jnz tpsnx
-    dcx h
-    mov a,m
-    cpi '0'
-    jnz tpsnx
-    mov a,b
-    sui 2
-    jz tpsnx ;no prefix
-    jc tpsnx
-    sta tpslen
-    mov c,a
-    mvi b,0
-    pop h
-    push h
-    lxi d,tpspre
-    call memcopy
-    pop h
-    xra a ;z
-    ret
-tpsnx:
-    pop h
-    ori 1 ;nz
-    ret
 
 tpcan: dw 05aa5h ;0 once the startup
                  ; code has been used
@@ -9435,8 +9274,8 @@ tpclose:
     call tpm1
     jmp tpcl2
 tpcl1:
-    cpi 3 ;file and split modes
-    cnc tpfcls
+    cpi 3 ;file mode
+    cz tpfcls
 tpcl2:
     lxi h,2000
     call sdrain
@@ -9630,10 +9469,7 @@ tprd1:
     lda tpovl
     ora a
     jnz tpord
-    lda tptype
-    cpi 3
-    jz tpfrd
-    jmp tpsrd
+    jmp tpfrd
 tprdk:
     push d
     ;b = sector (slot/5), c = slot mod 5
@@ -9888,21 +9724,13 @@ tpfrd:
     call tpf128
     jmp tpf128
 
-;split mode: slot hl (page hl-1) to de
-; (piece = page/2, chunk = page mod 2
-; times 2)
-tpsrd:
-    dcx h
+;file mode: 256-byte chunk hl of
+; Z100SV.DO to de
+tpord:
     mov a,l
-    ani 1
     add a
     mov c,a
-    mov a,h
-    rar ;carry = page bit 8
-    mov a,l
-    rar
-    mov b,a
-tpsrdb:
+    mvi b,0feh
     call tpsto
     call tpf128
     call tpf128
@@ -9911,18 +9739,10 @@ tpsrdb:
     inr m
     ret
 
-;file and split modes: 256-byte chunk
-; hl of Z100SV.DO to de
-tpord:
-    mov a,l
-    add a
-    mov c,a
-    mvi b,0feh
-    jmp tpsrdb
-
-;split mode: opens piece b if it isn't
-; the open one (or it's past chunk c),
-; then reads on to 128-byte chunk c
+;opens file b (FDh the .Z3, FEh
+; Z100SV.DO) if it isn't the open one
+; (or it's past chunk c), then reads on
+; to 128-byte chunk c
 ;PRESERVES de
 tpsto:
     lda tpcur
@@ -9982,11 +9802,10 @@ tpsmis:
     jnz ovbad ;no Z100SV.DO
     jmp tpderr
 
-;sends a Dir reference for piece a:
-; "ZZ", 00h, 26, the name "PPPPnn.DO"
-; (stem padded to 6, name to 24), 'F',
-; 0 (reference), checksum. Piece FDh is
-; file mode's .Z3, FEh Z100SV.DO.
+;sends a Dir reference for file a:
+; "ZZ", 00h, 26, the 9-char name padded
+; to 24, 'F', 0 (reference), checksum.
+; File FDh is the .Z3, FEh Z100SV.DO.
 ;outpar: carry set if there's no such
 ; file
 tpsref:
@@ -10000,53 +9819,11 @@ tpsref:
     mvi a,26
     call tpsb
     pop psw
-    push psw
     lxi h,tpz3nm
     cpi 0fdh
     jz tpsr9
     lxi h,ovname
-    cpi 0feh
-    jz tpsr9
-    lxi h,tpspre
-    lda tpslen
-    mov b,a
-tpsrp:
-    mov a,m
-    call tpsb
-    inx h
-    dcr b
-    jnz tpsrp
-    pop psw
-    push psw
-    rrc
-    rrc
-    rrc
-    rrc
-    call tpshx
-    pop psw
-    call tpshx
-    ;spaces to 6 chars, then ".DO"
-    lda tpslen
-    mov b,a
-    mvi a,4
-    sub b
-    jz tpsr2
-    mov b,a
-tpsr1:
-    mvi a,' '
-    call tpsb
-    dcr b
-    jnz tpsr1
-tpsr2:
-    mvi a,'.'
-    call tpsb
-    mvi a,'D'
-    call tpsb
-    mvi a,'O'
-    call tpsb
-    jmp tpsr15
 tpsr9:
-    pop psw
     mvi b,9
 tpsr9l:
     mov a,m
@@ -10054,7 +9831,6 @@ tpsr9l:
     inx h
     dcr b
     jnz tpsr9l
-tpsr15:
     mvi b,15 ;to 24 chars
 tpsr3:
     mvi a,' '
@@ -10099,16 +9875,6 @@ tpsb:
     mov c,a
     pop psw
     jmp sd232c
-
-;sends the low 4 bits of a as a hex
-; digit ('0'-'9', 'A'-'F')
-tpshx:
-    ani 0fh
-    adi 90h
-    daa
-    aci 40h
-    daa
-    jmp tpsb
 
 ;disk errors: in tpread, try again
 ; (from the top, at tpread's stack
@@ -10167,7 +9933,7 @@ tpagn:
     call sdrain
     mvi a,0ffh
     sta tprec
-    sta tpcur ;split: open it again
+    sta tpcur ;open the file again
     lda tptype
     cpi 1
     jnz tpretry
@@ -10482,10 +10248,10 @@ tzcopy:
 ; the time it runs. A story disk holds
 ; tpovn copies of it after the story,
 ; tpovs slots apart (one per machine);
-; in file and split modes it's the file
-; Z100SV.DO. Fails (with a message) if
-; the cache can't spare the slots, or
-; there's no copy with this build's id.
+; in file mode it's the file Z100SV.DO.
+; Fails (with a message) if the cache
+; can't spare the slots, or there's no
+; copy with this build's id.
 ;outpar: carry set if it worked
 ovrun:
     push psw
@@ -11647,12 +11413,10 @@ tpnosk equ (tpsp + 2)  ;1: a .Z3 file,
                        ; but no Seek
 roimg equ (tpnosk + 1) ;story header
                        ; bytes 0-31
-tpcur equ (roimg + 32) ;split: open
-                       ; piece, FFh none
+tpcur equ (roimg + 32) ;file mode: open
+                       ; file, FFh none
 tppos equ (tpcur + 1)  ; its next chunk
-tpspre equ (tppos + 1) ; name prefix (4)
-tpslen equ (tpspre + 4); its length
-tpz3nm equ (tpslen + 1); file mode:
+tpz3nm equ (tppos + 1) ;file mode:
                        ; the .Z3's name
 tpovn equ (tpz3nm + 9) ;story disk: SAVE
                        ; code copies,

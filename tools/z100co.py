@@ -247,7 +247,7 @@ def main() -> int:
     print(f"  {start_line(org, bool(defines.get('pc8201')))}")
     print(f"  (or copy {ba} too and pick Z100.BA in the menu)")
     print(f"{ovpath}: SAVE and RESTORE, {len(ov)} bytes ({(len(ov) + 255) // 256} pages):"
-          " put it on the drive (file and split modes)")
+          " put it on the drive with the .Z3 (file mode)")
     return 0
 
 

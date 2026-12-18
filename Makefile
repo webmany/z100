@@ -23,12 +23,9 @@
 #                   RESTORE, read from the drive) (MODEL=8201: build/pc8201/)
 #   make GAME=zork1.z3 NAME=ZORK1 DRIVE=1 disk   story disk image for a TPDD1
 #                   (DRIVE=2: TPDD2) -> build/disks/ZORK1.pdd1
-#   make GAME=zork1.z3 NAME=ZORK1 split   512-byte files for split mode (drives that
-#                   serve files but can't seek) -> build/disks/ZORK1/ZORK00.DO ...
-#                   (and Z100SV.DO)
-#   make test-tpdd  self-test from an emulated TPDD2 disk, a file and 512-byte files
+#   make test-tpdd  self-test from an emulated TPDD2 disk and a .Z3 file
 #   make ZORK1=~/Downloads/zork1.dat test-zork1-tpdd  Zork I: TPDD1, TPDD2, file,
-#                   512-byte files, and SAVE/RESTORE from each
+#                   and SAVE/RESTORE from each
 #
 # Options for any of these:
 #   MODEL=8201  NEC PC-8201A instead of the Model 100 / Tandy 102
@@ -168,21 +165,13 @@ disk: $(CO)
 	$(DISK) $(GAME) $(if $(NAME),--name $(NAME)) --drive $(DRIVE) \
 	    -o build/disks/$(or $(NAME),story).pdd$(DRIVE)
 
-split: $(CO)
-	@test -n "$(GAME)" || (echo "usage: make GAME=story.z3 NAME=ZORK1 split" && false)
-	$(DISK) $(GAME) $(if $(NAME),--name $(NAME)) --split build/disks/$(or $(NAME),story)
-	cp $(SV) build/disks/$(or $(NAME),story)/
-
 # the self-test story is 127K: too big for a TPDD1 disk, so TPDD2 and file mode
 test-tpdd: $(CO) build/stories/far_side.z3
 	@mkdir -p build/disks/files
 	$(DISK) build/stories/far_side.z3 --name FARSD --drive 2 -o build/disks/FARSD.pdd2
 	cp build/stories/far_side.z3 build/disks/files/FARSD.Z3
 	cp $(SV) build/disks/files/
-	rm -rf build/disks/split
-	$(DISK) build/stories/far_side.z3 --name FARSD --split build/disks/split
-	cp $(SV) build/disks/split/
-	$(TPTEST) tests/far_side_tpdd2.json tests/far_side_tpddfile.json tests/far_side_tpddsplit.json
+	$(TPTEST) tests/far_side_tpdd2.json tests/far_side_tpddfile.json
 
 test-zork1-tpdd: $(CO)
 	@test -n "$(ZORK1)" || (echo "usage: make ZORK1=/path/to/zork1.dat test-zork1-tpdd" && false)
@@ -191,12 +180,8 @@ test-zork1-tpdd: $(CO)
 	$(DISK) $(ZORK1) --name ZORK1 --drive 2 -o build/disks/ZORK1.pdd2
 	cp $(ZORK1) build/disks/zfiles/ZORK1.Z3
 	cp $(SV) build/disks/zfiles/
-	rm -rf build/disks/zsplit
-	$(DISK) $(ZORK1) --name ZORK1 --split build/disks/zsplit
-	cp $(SV) build/disks/zsplit/
 	$(TPTEST) tests/zork1_tpdd1.json tests/zork1_tpdd2.json tests/zork1_tpddfile.json \
-	    tests/zork1_tpddsplit.json tests/zork1_save_tpdd1.json tests/zork1_save_tpdd2.json \
-	    tests/zork1_save_tpddfile.json tests/zork1_save_tpddsplit.json
+	    tests/zork1_save_tpdd1.json tests/zork1_save_tpdd2.json tests/zork1_save_tpddfile.json
 
 clean:
 	rm -rf build/z100-*.bin build/z100-*.lst build/stories build/rex/*.bx \
@@ -204,5 +189,5 @@ clean:
 
 FORCE:
 
-.PHONY: all menuconfig showconfig build stories package game test test-zork1 test-hitch test-zork2 test-zork3 test-lgop co disk split test-tpdd \
+.PHONY: all menuconfig showconfig build stories package game test test-zork1 test-hitch test-zork2 test-zork3 test-lgop co disk test-tpdd \
 	test-zork1-tpdd clean FORCE
