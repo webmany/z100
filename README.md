@@ -25,7 +25,10 @@ On a real 32K Model 100 with REX v4.9, both builds have run Zork I,
 with `tools/tpddemu.py` on a Mac serving files over a USB-serial cable:
 the REX build from blocks loaded by REX Manager, and `Z100.CO` (loaded
 with TS-DOS and started from `Z100.BA`) reading the story as a `.Z3`
-file. The status line, command history and screen were as in VirtualT.
+file and from a TPDD1 story disk, with SAVE and RESTORE from the disk.
+`Z100.CO` also passes the self-test there from a `.Z3` file and from a
+TPDD2 story disk. The status line, command history and screen were as in
+VirtualT.
 On a real PC-8201A with REX# 2.1, the REX build (`REX=sharp`) has run
 Zork I from blocks loaded by REX# Manager; the Model 100, Tandy 200 and
 PC-8201A REX# builds pass the self-test in VirtualT's REX# emulation. The Tandy 200 and a real TPDD
@@ -236,8 +239,8 @@ NEC PC-8201A with no REX, reading the story from a Tandy Portable Disk Drive (TP
 TPDD2) or a TPDD emulator on a PC. It's the same interpreter with the
 same screen, keys, save/restore and transcripts; only where the story
 comes from changes. It has run on a real Model 100 against the emulator
-described below (file mode, over a serial cable), but not with a real
-drive.
+described below, over a serial cable, in file mode and from TPDD1 and
+TPDD2 story disks, but not with a real drive.
 
 There's no TPDD version for the Tandy 200. A Tandy 200 RAM bank has
 about 19.5K for programs, and z100's 10K of code plus a game's dynamic
