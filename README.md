@@ -19,7 +19,8 @@ plus the start of the story; the other blocks hold the rest, each with a copy
 of the interrupt stubs. You load the blocks into REX and start block 0 from
 REX Manager's ROM group. At startup z100 copies the game's dynamic memory
 into RAM and finds its other blocks by scanning the REX directory; story pages
-are then read straight out of flash.
+are then read out of flash. Pages it has read are kept in free RAM (the page
+cache), so most reads don't have to switch REX blocks.
 
 On a real 32K Model 100 with REX v4.9, both builds have run Zork I,
 with `tools/tpddemu.py` on a Mac serving files over a USB-serial cable:
@@ -146,7 +147,9 @@ ending in 0) and press Enter to install it. Once it's installed,
 3.4K more for its stack, screen copy, command history and transcript buffer.
 So Zork I needs about 15K free and Hitchhiker's about 13K. If there isn't enough, z100 returns to the menu
 without a message; delete some files and try again. Saved games are
-machine-language (`.CO` type) files in RAM and need room too.
+machine-language (`.CO` type) files in RAM and need room too. Free RAM
+beyond that holds the page cache, which makes play faster; the cache gives
+room back as saved games and transcripts need it.
 
 **In VirtualT**, you can install blocks straight into a copy of its flash
 image instead of using REX Manager:
@@ -392,7 +395,7 @@ VirtualT's speed checked against a timed loop: older VirtualT builds run
 
 | Story on | Start to first prompt | 7 moves |
 |---|---|---|
-| REX | 7 s | 24 s |
+| REX | 7 s | 23 s |
 | TPDD1 story disk | 30 s | 113 s |
 | TPDD2 story disk | 32 s | 124 s |
 | `.Z3` file (file mode) | 31 s | 118 s |
@@ -627,7 +630,8 @@ The menu sets the machine (`MODEL`), REX or TPDD build (`TARGET=rex` or
 `tpdd`), REX layout (`REX`), the status line (`STATUS`), the debug checks
 (`DEBUG`), and whether these features go in: the fast screen
 (`FASTSCREEN`), direct LCD drawing on the Model 100/102 (`FASTLCD`),
-command keys (`CMDKEYS`) and the transcript (`TRANSCRIPT`). Up/down picks
+command keys (`CMDKEYS`), the transcript (`TRANSCRIPT`) and the REX
+page cache (`REXCACHE`). Up/down picks
 an option, space or left/right changes it, S saves, Q quits. Options that
 don't apply to the other settings are dimmed.
 
@@ -654,8 +658,8 @@ py tools\z100pkg.py ZORK1.DAT --interp build\z100-rex48.bin --name ZORK1 -o buil
 The `-D` options match the `make` options: `namdir=06400h` for `REX=49`,
 `namdir=06100h` for `REX=sharp`,
 `pc8201=1` for `MODEL=8201`, `t200=1` for `MODEL=200`, `statusline=0` for `STATUS=0`, `debug=1` for
-`DEBUG=1`, and `fastscreen=0`, `fastlcd=0`, `cmdkeys=0`, `transcript=0` for
-the features. Create the
+`DEBUG=1`, and `fastscreen=0`, `fastlcd=0`, `cmdkeys=0`, `transcript=0`,
+`rexcache=0` for the features. Create the
 `build` folder first if it doesn't exist (the packager makes `build\rex`
 itself). To package games only, you need just `z100pkg.py` and an
 already-built interpreter `.bin`, copied from any machine.
@@ -786,6 +790,8 @@ Changes made in 2026, all in this repository:
 - direct LCD drawing on the Model 100 (`-D fastlcd=0` to leave out)
 - command history on ↑/↓ and word shortcuts on F1–F8 (`-D cmdkeys=0` to leave out)
 - transcripts (SCRIPT) to a text file in RAM (`-D transcript=0` to leave out)
+- a page cache in free RAM for REX story reads, and instructions decoded
+  in place there (`-D rexcache=0` to leave out)
 - v0.1's per-instruction stack check is now a build option, off by default (`DEBUG=1`)
 - the REX key reset that lets z100 run under VirtualT
 - REX v4.9+ and REX# directory layouts as build options (`REX=49`, `REX=sharp`)

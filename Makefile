@@ -33,12 +33,12 @@
 #   STATUS=0    no status line (z100 v0.1's 8-row screen)
 #   REX=49      REX v4.9+ directory layout; REX=sharp for REX#
 #   DEBUG=1     turn on the debug checks (see "debug" in src/z100.asm)
-#   FASTSCREEN=0 FASTLCD=0 CMDKEYS=0 TRANSCRIPT=0  leave out those features
+#   FASTSCREEN=0 FASTLCD=0 CMDKEYS=0 TRANSCRIPT=0 REXCACHE=0  leave out those features
 #               (see BUILD OPTIONS in src/z100.asm)
 #   TARGET=tpdd make build builds Z100.CO instead of the REX interpreter
 # .config (make menuconfig) sets any of these; the command line wins over it.
 # The interpreter is build/z100-[pc8201-|t200-]rex{48,49,sharp}[-nostatus][-debug]
-# [-nofast][-nolcd][-nokeys][-noscript].bin.
+# [-nofast][-nolcd][-nokeys][-noscript][-nocache].bin.
 
 PY      ?= python3 -I
 -include .config
@@ -58,17 +58,18 @@ STATUS  ?= 1
 # Debug checks off (0) or on (1).
 DEBUG   ?= 0
 # Features (1 = in, 0 = left out): deferred screen output, direct LCD drawing
-# (Model 100/102), command keys, the transcript
+# (Model 100/102), command keys, the transcript, the REX page cache
 FASTSCREEN ?= 1
 FASTLCD    ?= 1
 CMDKEYS    ?= 1
 TRANSCRIPT ?= 1
+REXCACHE   ?= 1
 # what make build makes: rex (the REX interpreter) or tpdd (Z100.CO)
 TARGET  ?= rex
 IS8201   = $(filter 8201,$(MODEL))
 IS200    = $(filter 200,$(MODEL))
 VARIANT  = $(if $(IS8201),pc8201-)$(if $(IS200),t200-)rex$(REX)$(if $(filter 0,$(STATUS)),-nostatus)$(if $(filter 1,$(DEBUG)),-debug)$(FEATURES)
-FEATURES = $(if $(filter 0,$(FASTSCREEN)),-nofast)$(if $(filter 0,$(FASTLCD)),-nolcd)$(if $(filter 0,$(CMDKEYS)),-nokeys)$(if $(filter 0,$(TRANSCRIPT)),-noscript)
+FEATURES = $(if $(filter 0,$(FASTSCREEN)),-nofast)$(if $(filter 0,$(FASTLCD)),-nolcd)$(if $(filter 0,$(CMDKEYS)),-nokeys)$(if $(filter 0,$(TRANSCRIPT)),-noscript)$(if $(filter 0,$(REXCACHE)),-nocache)
 INTERP   = build/z100-$(VARIANT).bin
 # the test runner must know the machine and whether row 8 is a status line
 RUNTEST  = $(PY) harness/run_test.py $(if $(IS8201),--model pc8201)$(if $(IS200),--model t200) \
@@ -99,6 +100,7 @@ build/z100-%.bin: src/z100.asm tools/asm85.py tools/rexflash.py
 	    -D fastlcd=$(if $(findstring nolcd,$*),0,1) \
 	    -D cmdkeys=$(if $(findstring nokeys,$*),0,1) \
 	    -D transcript=$(if $(findstring noscript,$*),0,1) \
+	    -D rexcache=$(if $(findstring nocache,$*),0,1) \
 	    --bin $@ --lst $(@:.bin=.lst) --start 0 --end 0x7fff
 
 menuconfig:

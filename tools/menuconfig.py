@@ -54,6 +54,10 @@ OPTIONS = [
      "Off: v0.1's input."),
     ("TRANSCRIPT", "Transcript (SCRIPT)", [("1", "on"), ("0", "off")], "1",
      "The game's SCRIPT command writes a .DO file in RAM. Off: left out."),
+    ("REXCACHE", "REX page cache", [("1", "on"), ("0", "off")], "1",
+     "REX build: keep story pages in free RAM, so most reads skip a REX block "
+     "switch. Off: every read goes to the flash. Uses up to about 900 bytes "
+     "of the RAM saved games and transcripts can grow into."),
     ("DEBUG", "Debug checks", [("0", "off"), ("1", "on")], "0",
      "v0.1's stack check before every instruction (slower). Shows ERROR #xxxx."),
 ]
@@ -84,6 +88,8 @@ def unused(var: str, cfg: dict[str, str]) -> str | None:
     """Why an option doesn't apply with these settings, or None."""
     if var == "REX" and cfg["TARGET"] == "tpdd":
         return "not used by the TPDD build"
+    if var == "REXCACHE" and cfg["TARGET"] == "tpdd":
+        return "always on in the TPDD build"
     if var == "FASTLCD":
         if cfg["MODEL"] != "100":
             return "Model 100/102 only"

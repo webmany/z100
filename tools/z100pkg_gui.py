@@ -115,7 +115,7 @@ REX_LABEL = {"48": "REX v4.8", "49": "REX v4.9+", "sharp": "REX#"}
 MODEL = {"m100": "100", "t200": "200", "pc8201": "8201"}
 # The feature and debug options, as make menuconfig has them (make variable;
 # the assembler's define is its lower-case name)
-FEATURES = ("FASTSCREEN", "FASTLCD", "CMDKEYS", "TRANSCRIPT", "DEBUG")
+FEATURES = ("FASTSCREEN", "FASTLCD", "CMDKEYS", "TRANSCRIPT", "REXCACHE", "DEBUG")
 TITLE = {var: title for var, title, *_ in menuconfig.OPTIONS}
 
 
@@ -217,7 +217,7 @@ class App:
             if val == "t200":  # a T200 RAM bank is too small for Z100.CO
                 self.rex_widgets.append(w)
         ttk.Label(opts, text="REX").grid(row=1, column=0, sticky="w")
-        row = ttk.Frame(opts)
+        row = rex_row = ttk.Frame(opts)
         row.grid(row=1, column=1, sticky="w", padx=6)
         for text, val in (("v4.8 or older (and VirtualT)", "48"), ("v4.9 or newer", "49"),
                           ("REX#", "sharp")):
@@ -242,11 +242,15 @@ class App:
         row.grid(row=4, column=1, sticky="w", padx=6)
         self.feature_widgets = {}
         for var in FEATURES:
-            w = ttk.Checkbutton(row, text=TITLE[var], variable=self.features[var],
-                                command=self.enable_options)
-            w.pack(side="left", padx=(0, 12))
+            # the page cache is REX-only: it sits on the REX row
+            rex_only = var == "REXCACHE"
+            w = ttk.Checkbutton(rex_row if rex_only else row, text=TITLE[var],
+                                variable=self.features[var], command=self.enable_options)
+            w.pack(side="left", padx=(12 if rex_only else 0, 12))
             self.opt_widgets.append(w)
             self.feature_widgets[var] = w
+            if rex_only:
+                self.rex_widgets.append(w)
         ttk.Label(opts, text="Or use file").grid(row=5, column=0, sticky="w", pady=(6, 0))
         row = ttk.Frame(opts)
         row.grid(row=5, column=1, sticky="ew", padx=6, pady=(6, 0))
