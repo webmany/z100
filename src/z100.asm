@@ -10095,7 +10095,17 @@ csetup:
     sta cnext
     lxi h,0ffffh ;no page found yet
     shld clast
+    lhld ctags
+    lda cn
+    add a
+    mov b,a
     if rcache
+    ;no RAM for it: no cache, and the
+    ; table's place may be past free
+    ; memory, so leave it alone
+    rz
+    push h
+    push b
     lhld cmap
     lxi b,512
 csmclr:
@@ -10105,13 +10115,8 @@ csmclr:
     mov a,b
     ora c
     jnz csmclr
-    endif
-    lhld ctags
-    lda cn
-    add a
-    mov b,a
-    if rcache
-    rz ;no RAM for it: no cache
+    pop b
+    pop h
     endif
 csclr:
     mvi m,0ffh
