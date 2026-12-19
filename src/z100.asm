@@ -10894,10 +10894,13 @@ xxxstplp:
     ;check if this REX block is valid
     call bvalid ;preserves a
     jz stplp
-    ;select block, check for game name
+    ;select block, check for game name.
+    ; Interrupts stay off until our
+    ; block is back (bvalid, stplpe,
+    ; stperr): another ROM's interrupt
+    ; code can't run without its RAM
     di
     call selrex
-    ei
     lxi h,gamename
     lxi d,myname
     mvi b,5
