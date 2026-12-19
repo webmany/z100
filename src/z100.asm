@@ -337,6 +337,18 @@ coorg equ 0c000h
     if (tpdd & t200)
     error the TPDD build is for the Model 100, 102 and PC-8201A
     endif
+;REX page cache: the REX build keeps
+; story pages it has read in free RAM,
+; in Z100.CO's page cache (see cpage),
+; so a read from REX blocks 1-4 costs
+; a block switch there and back only
+; when its page isn't cached (cfill).
+; With no free RAM for it, reads go
+; to the flash as before. Build with
+; "-D rexcache=0" to leave it out.
+rexcache equ 1
+rcache equ (rexcache & (1 - tpdd))
+pcache equ (tpdd | rcache)
 
 ; ******* SYSTEM RAM LOCATIONS ****** ;
     if pc8201
@@ -1116,7 +1128,7 @@ jumptablesetuploop:
     call cmp16
     jnz jumptablesetuploop
     endif
-    if tpdd
+    if pcache
     ;story page cache below the stack
     call csetup
     endif
@@ -2580,7 +2592,7 @@ savegame:
     ; (dynbase - stksize) >=
     ;              frespc + svwnext + 6
     ; (+ 6 is for CO file header)
-    if tpdd
+    if pcache
     ;the page cache gives up pages
     ; for it if it has to
     lhld frespc
@@ -6759,7 +6771,7 @@ troom:
     dad b
     jc trno
     xchg ;de = new end of free space
-    if tpdd
+    if pcache
     ;(the stack is above the cache)
     xchg
     call cneed
@@ -8632,6 +8644,36 @@ globaladx:
 readinst:
     lxi h,zpc
     call getl ; zpc in cde
+    if rcache
+    ;REX: when the 10 bytes are in one
+    ; cached page outside dynamic memory
+    ; decode them where they are. No
+    ; cache reads happen before fixzpc,
+    ; so the slot stays put
+    lda cn
+    ora a
+    jz rinbuf ;no cache
+    mov a,e
+    cpi 0f7h
+    jnc rinbuf ;crosses a page
+    mov a,c
+    ora a
+    jnz rindir ;upper 64K
+    lhld mdynsize
+    dad d
+    jnc rinbuf ;dynamic memory
+rindir:
+    mov h,c
+    mov l,d
+    call cpage ;hl = slot
+    mov l,e
+    shld instbufptr
+    shld instbase
+    ret
+rinbuf:
+    lxi h,instbuf
+    shld instbase
+    endif
     lxi h,instbuf
     shld instbufptr ;pts to next byte
     mvi a,10
@@ -8671,7 +8713,11 @@ getinstbufword:
 fixzpc:
     lhld instbufptr
     xchg
+    if rcache
+    lhld instbase
+    else
     lxi h,instbuf
+    endif
     call sub16
     push h ;# to add into zpc
     lxi h,zpc
@@ -9085,7 +9131,24 @@ gtlw64:
     pop h
     jmp tzget
     else
+    if rcache
 gtup64:
+gtlw64:
+    ;through the page cache if there is
+    ; one
+    lda cn
+    ora a
+    jz rgtmap
+    pop h
+    jmp pcget
+rgtmap:
+    mov a,c
+    ora a
+    jz rgtlw
+rgtup:
+    else
+gtup64:
+    endif
     ;read from upper 64k of game rom
     mvi h,2 ;rexblock[h] REX block num
     mov a,d
@@ -9112,7 +9175,11 @@ gtup64:
     ; in this block
     sub l
     jmp blkfnd
+    if rcache
+rgtlw:
+    else
 gtlw64:
+    endif
     ;read from lower 64k of game rom
     mvi h,0 ;rexblock[h] REX block num
     mov a,d
@@ -9257,7 +9324,6 @@ putl:
 ;  into the drive's cache (30h) and   ;
 ;  128-byte cache reads (32h).        ;
 ; *********************************** ;
-cmax equ 100 ;most cache slots
 
 ;ends z100 (also after errors): puts a
 ; TPDD1 back in operation mode, closes
@@ -9996,6 +10062,16 @@ ovname: db 'Z100SV.DO'
 tpmsk: db 'The drive has a .Z3 file but',10
     db "can't seek in it, and no z100",10
     db 'story disk (see README)',0
+    endif
+
+    if pcache
+; ************ PAGE CACHE *********** ;
+; Story pages outside dynamic memory, ;
+; kept in free RAM: Z100.CO reads     ;
+; them from the drive (tpread), the   ;
+; REX build from REX flash (cfill).   ;
+; *********************************** ;
+cmax equ 100 ;most cache slots
 
 ;lays out the page cache: a tag per
 ; slot under the stack (stksize bytes:
@@ -10010,17 +10086,33 @@ csetup:
     call cslay
     inr a
     call cslay
+    if tpdd
     cpi 4
     jc cnomem
+    endif
     sta cn
     xra a
     sta cnext
     lxi h,0ffffh ;no page found yet
     shld clast
+    if rcache
+    lhld cmap
+    lxi b,512
+csmclr:
+    mvi m,0ffh
+    inx h
+    dcx b
+    mov a,b
+    ora c
+    jnz csmclr
+    endif
     lhld ctags
     lda cn
     add a
     mov b,a
+    if rcache
+    rz ;no RAM for it: no cache
+    endif
 csclr:
     mvi m,0ffh
     inx h
@@ -10036,10 +10128,23 @@ cslay:
     mov e,a
     mvi d,0ffh
     inx d ;de = -2a
+    if rcache
+    ;REX: a table of each page's slot
+    ; (FFh: not cached) under the stack,
+    ; the tags under it
+    push d
+    lhld dynbase
+    lxi d,(0 - stksize - 512)
+    dad d
+    shld cmap
+    pop d
+    dad d
+    else
     lhld dynbase
     dad d
     lxi d,(0 - stksize)
     dad d
+    endif
     shld ctags
     mov a,h
     sta ctoph
@@ -10049,15 +10154,26 @@ cslay:
     pop d ;d = the most
     lda ctoph
     sub h
+    if tpdd
     jc cnomem
+    else
+    jc csnone
+    endif
     cmp d
     rc
     mov a,d
     ret
+    if rcache
+csnone:
+    xra a ;no slots
+    ret
+    endif
 
 ;carry set if RAM files can't grow to
 ; end at hl; the cache gives up its
 ; lowest slots for them, keeping 4
+; (the REX build can give up all: it
+; then reads the flash directly)
 ;PRESERVES bc, de, hl
 cneed:
     push h
@@ -10068,11 +10184,17 @@ cneed:
     lda ctoph
     sub h
     jc cnno
+    if tpdd
     cpi 4
     jc cnno
+    endif
     lxi h,cn
     cmp m
     jnc cnyes
+    if rcache
+    call cmdrop
+    lxi h,cn
+    endif
     mov m,a
     xra a
     sta cnext
@@ -10088,6 +10210,44 @@ cnno:
     pop h
     stc
     ret
+
+    if rcache
+;REX: takes slots a to cn-1 out of the
+; page table (cneed gives them up)
+;PRESERVES a, bc
+cmdrop:
+    push b
+    push psw
+    mov b,a
+    lda cn
+    mov c,a
+cmdl:
+    mov a,b
+    cmp c
+    jnc cmdx
+    lhld ctags
+    mvi d,0
+    mov e,b
+    dad d
+    dad d
+    mov e,m
+    inx h
+    mov a,m
+    ani 7fh
+    cpi 2
+    jnc cmdn ;empty
+    mov d,a
+    lhld cmap
+    dad d
+    mvi m,0ffh
+cmdn:
+    inr b
+    jmp cmdl
+cmdx:
+    pop psw
+    pop b
+    ret
+    endif
 
 ;finds story page hl (0-511) in the
 ; cache, reading it from the disk if
@@ -10110,13 +10270,29 @@ cpage:
     pop d
     ret
 cpsrch:
+    if tpdd
     lhld tpnpg
     mov a,e
     sub l
     mov a,d
     sbb h
     cnc error ;past the story's end
+    endif
     push b
+    if rcache
+    lhld cmap
+    dad d
+    mov a,m ;the page's slot
+    cpi 0ffh
+    jz cpclk ;not cached
+    mov c,a
+    lhld ctags
+    mvi b,0
+    dad b
+    dad b
+    inx h ;its tag's high byte
+    jmp cphit
+    endif
     lhld ctags
     lda cn
     mov b,a
@@ -10164,6 +10340,29 @@ cpnw:
     mov m,a
     jmp cpclk
 cpuse:
+    if rcache
+    ;the slot's old page is gone from
+    ; the table, the new one is in it
+    push d
+    push h
+    mov d,m
+    dcx h
+    mov e,m ;de = old page
+    mov a,d
+    cpi 2
+    jnc cpunew ;slot was empty
+    lhld cmap
+    dad d
+    mvi m,0ffh
+cpunew:
+    pop h
+    pop d
+    push h
+    lhld cmap
+    dad d
+    mov m,c
+    pop h
+    endif
     dcx h
     mov m,e
     inx h
@@ -10172,14 +10371,20 @@ cpuse:
     mov m,a
     push d ;page
     xchg
+    if tpdd
     inx h ;its slot on the disk
+    endif
     lda ctoph
     dcr a
     sub c
     push psw
     mov d,a
     mvi e,0
+    if tpdd
     call tpread
+    else
+    call cfill
+    endif
     pop psw
     pop d
     jmp cpset
@@ -10221,6 +10426,78 @@ tzget:
     jnz tzget
     inr c
     jmp tzget
+    endif
+
+    if rcache
+;REX: fills the cache slot at de with
+; story page hl from REX flash: one
+; block switch there and back
+; (zgtabl) for its 256 bytes
+;MAY DESTROY ALL REGS
+cfill:
+    push d ;dst, popped by blkfnd
+    mov c,h
+    mov d,l
+    mvi e,0 ;cde = story address
+    mvi b,0 ;256 bytes
+    mov a,c
+    ora a
+    jnz rgtup
+    jmp rgtlw
+
+;REX: gets b (1-255) story bytes at
+; address cde into hl through the page
+; cache, copying each page's run at
+; once
+;MAY DESTROY ALL REGS
+pcget:
+    shld pcdst
+pcgl:
+    push b
+    mov h,c
+    mov l,d
+    call cpage ;hl = slot, keeps bc, de
+    mov l,e ;hl = source
+    pop b
+    mov a,e
+    cma
+    inr a ;bytes left in the page
+    jz pcgall ;(0: all 256)
+    cmp b
+    jc pcgk ;fewer than b
+pcgall:
+    mov a,b
+pcgk:
+    push psw ;a = this run's length
+    push d
+    push b
+    xchg ;de = source
+    lhld pcdst
+    mov b,a
+pcgcp:
+    ldax d
+    mov m,a
+    inx d
+    inx h
+    dcr b
+    jnz pcgcp
+    shld pcdst
+    pop b
+    pop d
+    pop psw
+    mov h,a
+    mov a,b
+    sub h
+    rz ;all copied
+    mov b,a
+    mvi e,0 ;on at the next page
+    inr d
+    jnz pcgl
+    inr c
+    jmp pcgl
+    endif
+
+    if tpdd
 
 ;copies bc (>0) story bytes from address
 ; hl (first 64K) to de
@@ -11429,7 +11706,21 @@ tpovl equ (tpovs + 1)  ;1: tpread reads
 ovsp equ (tpovl + 1)   ;ovrun's stack
 tpvend equ (ovsp + 2)
     else
+    if rcache
+;REX page cache (see csetup, cpage)
+ctags equ (ramfuncs + 2)
+ctoph equ (ctags + 2)
+cn equ (ctoph + 1)     ;0: no cache
+cnext equ (cn + 1)
+clast equ (cnext + 1)
+clasth equ (clast + 2)
+pcdst equ (clasth + 1) ;pcget's dest
+cmap equ (pcdst + 2)   ;page -> slot
+instbase equ (cmap + 2) ;readinst's
+tpvend equ (instbase + 2)
+    else
 tpvend equ (ramfuncs + 2)
+    endif
     endif
 ;START of memory to be zeroed on
 ; (re)start
