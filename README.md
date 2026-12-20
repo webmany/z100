@@ -43,7 +43,7 @@ interpreters call `.z3` or `.zip`, so no conversion is needed.
 
 ### The easy way: the packager window
 
-![The z100 story packager window after packaging ZORK1.DAT for a Model 100 as a .Z3 file for a TPDD drive: the story's version, release, serial and size, about 24K of free RAM needed to play and 27K to SAVE and RESTORE, and Z100.CO, Z100.BA and ZORK1.Z3 written, with the LOADM and CALL line that starts z100](docs/z100pkg_gui.png)
+![The z100 story packager window after packaging ZORK1.DAT for a Model 100 as a .Z3 file for a TPDD drive: the story's version, release, serial and size, about 24K of free RAM needed to play and 26K to SAVE and RESTORE, and Z100.CO, Z100.BA and ZORK1.Z3 written, with the LOADM and CALL line that starts z100](docs/z100pkg_gui.png)
 
 `tools/z100pkg_gui.py` does the checking and packaging (steps 1 and 2 under
 "From the command line") in one window, with no
@@ -144,8 +144,8 @@ ending in 0) and press Enter to install it. Once it's installed,
 `CALL 63012` from BASIC starts the game again (`EXEC 62394` on the PC-8201A).
 
 **Free RAM.** z100 copies the game's dynamic memory into RAM and needs about
-3.4K more for its stack, screen copy, command history and transcript buffer.
-So Zork I needs about 15K free and Hitchhiker's about 13K. If there isn't enough, z100 returns to the menu
+2.9K more for its stack, screen copy, command history and transcript buffer.
+So Zork I needs about 14.5K free and Hitchhiker's about 12.5K. If there isn't enough, z100 returns to the menu
 without a message; delete some files and try again. Saved games are
 machine-language (`.CO` type) files in RAM and need room too. Free RAM
 beyond that holds the page cache, which makes play faster; the cache gives
@@ -378,7 +378,7 @@ help.
 
 **RAM.** z100 takes 10K at the top of RAM, plus the game's dynamic memory
 (Zork I: 11.6K) and a few K of working space. A 32K Model 100 with no
-other files has room for that and a 20-page cache with Zork I; every other
+other files has room for that and a 27-page cache with Zork I; every other
 page means a disk read (about 0.4 s from the emulator at 19200 baud), so
 more free RAM makes play faster. A 32K PC-8201A has about 600 bytes less
 (its RAM ends at F380h), so a slightly smaller cache. A 16K or 24K

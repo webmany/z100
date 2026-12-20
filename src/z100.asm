@@ -419,13 +419,20 @@ stksize equ 200 ;8085 stack. Play in
                 ; peaked at about 100
                 ; bytes (disk reads
                 ; and SAVE included)
-;Z-machine stack: 1K. Infocom's games
-; used about 250 bytes at most in z100's
+;Z-machine stack: 512 bytes. Infocom's
+; games peaked at 254 bytes in z100's
 ; tests (Zork I-III, Hitchhiker's,
-; Leather Goddesses); v0.1 had 2K. The
-; index check (zstkmask) needs a power
-; of two of at least 512.
-zstksize equ 1024
+; Leather Goddesses, about 30 moves
+; each); v0.1 had 2K. The index check
+; (zstkmask) needs a power of two of at
+; least 512; "-D zstksize=1024" builds
+; a 1K stack.
+zstksize equ 512
+;Z100.CO: room in the startup code for
+; tpfirst and for csetup and cslay (the
+; assembler says if one doesn't fit)
+tpfsz1 equ 262
+tpfsz2 equ 86
 ;high byte of a valid word index ANDed
 ; with this is 0
 zstkmask equ (0ffh - ((zstksize/2 - 1) / 256))
@@ -469,15 +476,16 @@ tbufsize equ 250
 ;BASIC "CALL coorg" starts here
 coentry:
     jmp cosetup
+tpcan: dw 05aa5h ;0 once the startup
+                 ; code has been used
 
 ;startup code: tpinit and what only
 ; it calls, run once (the first start).
-; Then the buffers z100 lays out below
-; its code (screen copy, history, ...,
-; Z-machine stack) may cover it, which
-; leaves more RAM for the story cache;
-; tpcan says whether it is still there
-; for a second CALL.
+; Then the buffers that fit go over it
+; (see rpalloc), which leaves more RAM
+; for the story cache; tpcan, above,
+; says whether it is still there for a
+; second CALL.
 tpsu:
 
 ;finds the drive and reads the story
@@ -746,8 +754,13 @@ tpdir:
     lhld tpbuf
     jmp rpkt
 
-tpcan: dw 05aa5h ;0 once the startup
-                 ; code has been used
+;the first start's part of the restart
+; section (tpfirst) and the page cache's
+; setup (csetup, cslay) are assembled
+; here (org), so the buffers cover them
+; too once z100 has started
+tpfirst:
+    org (tpfirst + tpfsz1 + tpfsz2)
 tpsuend:
     else
     org 0
@@ -964,9 +977,20 @@ setup2:
     xra a
     sta tron
     endif
+    if tpdd
+    ;first start: tpfirst (in the startup
+    ; code, see tpsu) finds the drive,
+    ; reads the header, lays out RAM and
+    ; the cache, then goes on at rstk
+    jmp tpfirst
+    endif
     ;jump here to restart game
 restart:
     if tpdd
+    ;RESTART keeps all that
+    jmp rstk
+tpback:
+    org tpfirst
     ;temporary stack, and a page buffer
     ; above it, in free memory
     lhld frespc
@@ -1024,26 +1048,36 @@ restart:
     lhld strspc
     xchg
     if tpdd
-    ;the buffers below may cover the
-    ; startup code (tpsu) if nothing is
-    ; between it and BASIC's string space
-    ; (CLEAR 0,coorg)
-    lxi h,coorg
-    call cmp16
-    jnz rpstr
-    lxi d,tpsuend
-rpstr:
-    endif
-    if tpdd
     ;the code is already in RAM
     lxi h,ramfuncsromcopystart
     shld ramfuncs
+    ;buffers go in the startup code
+    ; (bc, down to tpsu) where they fit,
+    ; else below de; the biggest first
+    lxi b,tpsuend
+    lxi h,zstksize
+    call rpalloc
+    shld zstk
+    if fastscreen
+    lxi h,scrsize
+    call rpalloc
+    shld scrq ;deferred-output screen
+    endif
+    if cmdkeys
+    lxi h,histsize
+    call rpalloc
+    shld histq ;command history
+    endif
+    if transcript
+    lxi h,tbufsize
+    call rpalloc
+    shld tbufq ;transcript buffer
+    endif
     else
     lxi h,ramfuncssize
     call sub16
     shld ramfuncs
     xchg
-    endif
     if fastscreen
     lxi h,scrsize
     call sub16
@@ -1066,6 +1100,7 @@ rpstr:
     call sub16
     shld zstk
     xchg
+    endif
     lxi h,9
     call sub16
     shld dyntop
@@ -1131,6 +1166,66 @@ jumptablesetuploop:
     if pcache
     ;story page cache below the stack
     call csetup
+    endif
+    if tpdd
+    ;the header's addresses, kept over
+    ; RESTART
+    lxi h,(roimg+0eh)
+    call tpgw
+    shld zstatbase
+    lxi h,(roimg+0ah)
+    call tpgw
+    shld zobjectsbase
+    lxi d,(31*2-9) ;see zobjectstable
+    dad d
+    shld zobjectstable
+    lxi h,(roimg+0ch)
+    call tpgw
+    shld zglobalsbase
+    lxi h,(roimg+18h)
+    call tpgw
+    shld zabbrevsbase
+    jmp rstk
+;hl = the header's big-endian word at hl
+tpgw:
+    mov d,m
+    inx h
+    mov e,m
+    xchg
+    ret
+;hl = a buffer of hl bytes: from the
+; startup code, below bc down to tpsu,
+; if it fits there (bc moves down),
+; else below de (de moves down)
+rpalloc:
+    push h
+    push d
+    mov d,b
+    mov e,c
+    call sub16 ;hl = bc - size
+    jc rpab
+    lxi d,tpsu
+    xchg
+    call cmp16
+    xchg
+    jc rpab ;below tpsu
+    mov b,h
+    mov c,l
+    pop d
+    pop psw ;(drop the size)
+    ret
+rpab:
+    pop d
+    pop h
+    call sub16 ;hl = de - size
+    mov d,h
+    mov e,l
+    ret
+    org tpback
+rstk:
+    lhld dynbase
+    dcx h
+    sphl
     endif
 ;;    ;
 ;;    ;use local stack
@@ -1203,10 +1298,12 @@ dozero:
     lxi h,zpc
     call putl
     
+    if (1 - tpdd)
     ; zstatbase  static mem base
     lxi h,0eh
     call zgtwlw
     shld zstatbase
+    endif
     
     ; zdictbase  dictionary entries base
     ; zdseps  dict. "word-separators"
@@ -1245,6 +1342,7 @@ zdnocopy:
     inx h
     shld zdictbase
     
+    if (1 - tpdd)
     ; zobjectsbase  object base
     lxi h,0ah
     call zgtwlw
@@ -1269,6 +1367,7 @@ zdnocopy:
     lxi h,18h
     call zgtwlw
     shld zabbrevsbase
+    endif
     
     ;set up flags & std rev # in header
     call hdrstp
@@ -10081,6 +10180,10 @@ cmax equ 100 ;most cache slots
 ; to free space + 128.
 ; Twice: first with room for cmax tags,
 ; then for the slots that fit, plus one
+    if tpdd
+tpcback:
+    org (tpfirst + tpfsz1)
+    endif
 csetup:
     mvi a,cmax
     call cslay
@@ -10172,6 +10275,9 @@ cslay:
 csnone:
     xra a ;no slots
     ret
+    endif
+    if tpdd
+    org tpcback
     endif
 
 ;carry set if RAM files can't grow to
@@ -11745,26 +11851,47 @@ zinit3 equ zinit1
 ;kept over RESTART (not zeroed)
 tbufq equ zinit3 ;transcript buffer
 tron equ (tbufq + 2) ;transcript on
-zeroinitmem equ (tron + 1)
+zkeep equ (tron + 1)
     else
-zeroinitmem equ zinit3
+zkeep equ zinit3
+    endif
+    if tpdd
+;kept over RESTART: set from the header
+; on the first start only (tpfirst)
+zstatbase equ zkeep
+zobjectsbase equ (zstatbase + 2)
+zobjectstable equ (zobjectsbase + 2)
+zglobalsbase equ (zobjectstable + 2)
+zabbrevsbase equ (zglobalsbase + 2)
+zeroinitmem equ (zabbrevsbase + 2)
+    else
+zeroinitmem equ zkeep
     endif
 ; **** z-machine variables **** ;
 zsp equ zeroinitmem ;stack pointer
 zlp equ (zsp + 2) ;locals pointer
 zpc equ (zlp + 2) ;program counter
+    if tpdd
+zdictbase equ (zpc + 4)
+    else
 zstatbase equ (zpc + 4)
 zdictbase equ (zstatbase + 2)
+    endif
 zdseps equ (zdictbase + 2)
 zdsepsend equ (zdseps + 9)
 zdentrylength equ zdsepsend
 zdnumentries equ (zdentrylength + 1)
+    if tpdd
+zvend equ (zdnumentries + 2)
+    else
 zobjectsbase equ (zdnumentries + 2)
 zobjectstable equ (zobjectsbase + 2)
 zglobalsbase equ (zobjectstable + 2)
 zabbrevsbase equ (zglobalsbase + 2)
+zvend equ (zabbrevsbase + 2)
+    endif
 ; *** interpreter variables *** ;
-temp32 equ (zabbrevsbase + 2)
+temp32 equ zvend
 tempcallinfom equ (temp32 + 4)
 instbuf equ (tempcallinfom + 2)
 instbufptr equ (instbuf + 10)

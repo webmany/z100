@@ -47,16 +47,18 @@ CONFIG = os.path.join(os.path.dirname(HERE), ".config")  # make menuconfig's cho
 DEFAULT_OUT = os.path.join(os.path.dirname(HERE), "build", "rex")
 # RAM z100 takes besides the game's dynamic memory (src/z100.asm, every
 # option on). REX: RAM routines 528, screen copy 280, command history 200,
-# transcript buffer 250, Z-machine stack 1024 (+9), 8085 stack 200 = 2491.
-RAM_OVERHEAD = 2500
-# Z100.CO: the code it keeps once started (its size, 9936, less the 471
-# bytes of startup code the buffers reuse when started from Z100.BA), then
-# screen copy 280, history 100, transcript buffer 64, Z-machine stack 1024
-# (+9), 8085 stack 200, cache tags and the gap above the RAM files (about
-# 400); and the fewest story pages it will cache. SAVE and RESTORE borrow
-# 10 cache pages while they run (Z100SV.DO), so they need 10 more.
-CO_SIZE = 9500
-CO_OVERHEAD = 2100
+# transcript buffer 250, Z-machine stack 512 (+9), 8085 stack 200 = 1979.
+RAM_OVERHEAD = 2000
+# Z100.CO: the code it keeps once started (its size, 9980, less the 817
+# bytes of startup code that the Z-machine stack, 512, and the screen copy,
+# 280, then cover), then history 100, transcript buffer 64, 9 bytes above
+# dynamic memory, 8085 stack 200, BASIC's file buffers below Z100.CO 536,
+# and cache tags and the gap above the RAM files (measured in all: a 32K
+# Model 100 with 29638 bytes free caches 27 pages of Zork I); and the
+# fewest story pages it will cache. SAVE and RESTORE borrow 10 cache pages
+# while they run (Z100SV.DO), so they need 10 more.
+CO_SIZE = 9200
+CO_OVERHEAD = 1900
 MIN_CACHE = 4 * 256
 SAVE_CACHE = 10 * 256
 
