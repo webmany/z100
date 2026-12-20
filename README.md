@@ -388,17 +388,18 @@ PC-8201A doesn't have room (one with about 20K free gave `?OM` at
 **Load times.** Zork I on a 32K Model 100 in VirtualT at real speed (2.4
 MHz), from the command that starts z100 to the first `>` prompt, then the
 7 moves of `make test-zork1` (open mailbox, south, east, open window,
-enter house, take bottle, west; typing included). Measured on Linux with
-VirtualT's speed checked against a timed loop: older VirtualT builds run
-"real speed" about 1.6 times too fast on Linux and macOS (fixed in the
+enter house, take bottle, west; typing included, each move timed to the
+next prompt). Measured on Linux with VirtualT's speed checked against a
+timed loop: older VirtualT builds run "real speed" about 1.6 times too
+fast on Linux and macOS (fixed in the
 [webmany fork](https://github.com/webmany/VirtualT)).
 
 | Story on | Start to first prompt | 7 moves |
 |---|---|---|
-| REX | 7 s | 23 s |
-| TPDD1 story disk | 30 s | 113 s |
-| TPDD2 story disk | 32 s | 124 s |
-| `.Z3` file (file mode) | 31 s | 118 s |
+| REX | 7 s | 18 s |
+| TPDD1 story disk | 32 s | 107 s |
+| TPDD2 story disk | 28 s | 104 s |
+| `.Z3` file (file mode) | 30 s | 107 s |
 
 The TPDD times come from `tools/tpddemu.py`, which VirtualT receives
 from about 3 times slower than a real drive's 19200 baud, so a real drive

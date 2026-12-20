@@ -8833,6 +8833,33 @@ fixzpc:
 ;inpar: none
 ;outpar: byte in a
 rbizpc:
+    if rcache
+    ;REX: zgetb is quick there; add 1 to
+    ; zpc in place
+    push h
+    push d
+    push b
+    lhld zpc
+    xchg
+    lda (zpc + 2)
+    mov c,a
+    call zgetb
+    inx d
+    xchg
+    shld zpc
+    mov b,a
+    mov a,h
+    ora l
+    jnz rbizd
+    lxi h,(zpc + 2)
+    inr m
+rbizd:
+    mov a,b
+    pop b
+    pop d
+    pop h
+    ret
+    endif
     push b
     push d
     push h
@@ -9068,6 +9095,32 @@ zptblw:
 ;inpar: cde is zm address of byte
 ;outpar: the byte in a
 zgetb:
+    if rcache
+    ;REX: straight from dynamic memory
+    ; or the byte's cached page
+    push h
+    mov a,c
+    ora a
+    jnz zgbst
+    lhld mdynsize
+    dad d
+    jc zgbst
+    lhld dynbase
+    dad d
+    mov a,m
+    pop h
+    ret
+zgbst:
+    lda cn
+    ora a
+    jz zgbsl ;no cache
+    call zgpg
+    mov a,m
+    pop h
+    ret
+zgbsl:
+    pop h
+    endif
     push b
     push d
     push h
@@ -9124,6 +9177,37 @@ zptwlw:
 ;inpar: cde is zm address of word
 ;outpar: the word in hl
 zgetw:
+    if rcache
+    ;REX: as zgetb, when both bytes are
+    ; in one cached page
+    mov a,c
+    ora a
+    jnz zgwst
+    lhld mdynsize
+    dad d
+    jc zgwst
+    lhld dynbase
+    dad d
+    mov a,m
+    inx h
+    mov l,m
+    mov h,a
+    ret
+zgwst:
+    lda cn
+    ora a
+    jz zgwsl ;no cache
+    mov a,e
+    inr a
+    jz zgwsl ;crosses a page
+    call zgpg
+    mov a,m
+    inx h
+    mov l,m
+    mov h,a
+    ret
+zgwsl:
+    endif
     push b
     push d
     lxi h,temp32
@@ -9137,6 +9221,31 @@ zgetw:
     pop b
     ret
     
+    if rcache
+;REX: hl = the address of story byte
+; cde (outside dynamic memory) in its
+; cached page, read in if need be
+;PRESERVES bc, de
+zgpg:
+    lhld clast
+    mov a,l
+    cmp d
+    jnz zgpgc
+    mov a,h
+    cmp c
+    jnz zgpgc
+    lda clasth ;the page found last
+    mov h,a
+    mov l,e
+    ret
+zgpgc:
+    mov h,c
+    mov l,d
+    call cpage
+    mov l,e
+    ret
+    endif
+
 ;gets a 32-bit word from lowest 64k
 ; of z-machine mem
 ;inpar: 0hl is zm address of word

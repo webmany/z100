@@ -340,6 +340,10 @@ class Runner:
             if prompt is not None:
                 # don't mistake the old prompt for the next one
                 vt.wait_for(lambda: vt.screen_ram() != before, 10)
+            if spec.get("timing") and prompt is not None and not item.get("until"):
+                # timing: the next prompt ends this command, not type_wait
+                # secs (most REX moves finish well inside them)
+                continue
             self.until(item.get("until"), item.get("timeout", spec.get("type_wait", 2)),
                        f"typing {item['text']!r}")
         if spec.get("timing") and t_first is not None:
