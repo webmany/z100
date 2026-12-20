@@ -304,13 +304,13 @@ Or skip `Z100.BA` and type the line in BASIC, using the address `make co`
 (or the window) prints:
 
 ```basic
-CLEAR 0,53024: LOADM "Z100": KILL "Z100.CO": CALL 53024
+CLEAR 0,52976: LOADM "Z100": KILL "Z100.CO": CALL 52976
 ```
 
 On the PC-8201A, whose BASIC says `BLOAD` and `EXEC` instead:
 
 ```basic
-CLEAR 0,52720: BLOAD "Z100": KILL "Z100.CO": EXEC 52720
+CLEAR 0,52672: BLOAD "Z100": KILL "Z100.CO": EXEC 52672
 ```
 
 `KILL` removes the file's copy so it doesn't take RAM twice: on a 32K
@@ -318,7 +318,7 @@ machine, z100 can't start straight from `Z100.CO` in the menu, because the
 file and the loaded code together leave too little RAM for the game. Next
 time, copy `Z100.CO` in again and pick `Z100.BA` (a second `CALL` says
 "Load Z100.CO again to play": z100 lets its buffers use the RAM of the
-code that only runs at start, which gives the story cache about 470 more
+code that only runs at start, which gives the story cache about 800 more
 bytes). The address changes when z100 does, so use the one `make co`
 prints.
 
@@ -397,9 +397,9 @@ fast on Linux and macOS (fixed in the
 | Story on | Start to first prompt | 7 moves |
 |---|---|---|
 | REX | 7 s | 18 s |
-| TPDD1 story disk | 32 s | 107 s |
-| TPDD2 story disk | 28 s | 104 s |
-| `.Z3` file (file mode) | 30 s | 107 s |
+| TPDD1 story disk | 30 s | 109 s |
+| TPDD2 story disk | 29 s | 104 s |
+| `.Z3` file (file mode) | 30 s | 109 s |
 
 The TPDD times come from `tools/tpddemu.py`, which VirtualT receives
 from about 3 times slower than a real drive's 19200 baud, so a real drive
